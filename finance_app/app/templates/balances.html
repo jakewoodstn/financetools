@@ -14,7 +14,7 @@
   <header class="page-header">
     {% include "_nav.html" %}
     <h1>Balances</h1>
-    <p class="subtitle">Computed daily series from anchors + transactions, with observed true-up points</p>
+    <p class="subtitle">Computed daily series from anchors + transactions</p>
   </header>
 
   <main class="layout">
@@ -73,7 +73,7 @@
           aria-controls="observed-help"
         >i</button>
         <span id="observed-help" class="info-tip-panel" role="tooltip" hidden>
-          Solid lines are computed from the prior observed balance plus transactions through that day. Markers are observed end-of-day balances — a gap between marker and line is drift.
+          Observed end-of-day balances anchor the computed series. Drift vs that series shows in the table below — not on the chart.
         </span>
       </h2>
       <form id="confirm-balance-form" class="filters confirm-form">
@@ -101,13 +101,13 @@
 
     <div class="balances-main">
       <section class="panel chart-panel">
-        <h2>Balance history <span class="legend-hint">solid line = computed from prior observation + txns · markers = observed (gap = drift)</span></h2>
+        <h2>Balance history</h2>
         <canvas id="balance-chart" height="120"></canvas>
         <p id="chart-empty" class="muted card-note hidden">No daily balances for the selected range. Add an observed balance and recompute after import.</p>
       </section>
 
       <section class="panel drift-panel">
-        <h2>Drift periods <span class="legend-hint">each row runs from one observed balance to the day before the next. Drift is the gap found at that next observation.</span></h2>
+        <h2>Drift periods <span class="legend-hint">a row ends the day before the next observation. Back-to-back gaps with the same result are combined.</span></h2>
         <div id="drift-periods"></div>
         <p id="drift-periods-empty" class="muted card-note hidden">Select one or more accounts to see drift periods for the chart range.</p>
       </section>
@@ -209,7 +209,7 @@
       const response = await fetch("/api/balances?" + params.toString());
       const payload = await response.json();
       const allDatasets = payload.datasets || [];
-      const balanceSets = allDatasets.filter((ds) => ds.kind !== "drift");
+      const balanceSets = allDatasets.filter((ds) => ds.kind === "computed");
       const driftSets = allDatasets.filter((ds) => ds.kind === "drift");
 
       renderBalanceChart(balanceSets);
@@ -248,20 +248,6 @@
       const datasets = sets.map((ds) => {
         const byDate = Object.fromEntries((ds.points || []).map((p) => [p.date, p.amount]));
         const data = labels.map((d) => (d in byDate ? byDate[d] : null));
-        if (ds.kind === "observed") {
-          return {
-            label: ds.label,
-            data,
-            borderColor: ds.color,
-            backgroundColor: ds.color,
-            showLine: false,
-            pointRadius: 5,
-            pointHoverRadius: 7,
-            pointBorderWidth: 1.5,
-            pointStyle: "rectRot",
-            spanGaps: false,
-          };
-        }
         return {
           label: ds.label,
           data,
@@ -304,28 +290,41 @@
       return Math.abs(amount) > DRIFT_TOLERANCE;
     }
 
-    function dayBefore(iso) {
+    function shiftDays(iso, days) {
       const [y, m, d] = iso.split("-").map(Number);
       const dt = new Date(y, m - 1, d);
-      dt.setDate(dt.getDate() - 1);
+      dt.setDate(dt.getDate() + days);
       return formatLocalDate(dt);
     }
 
-    /** One row per gap between observations. Drift on an observation belongs to the span that ends the day before it. */
+    function sameDriftAmount(a, b) {
+      if (a === null || a === undefined || b === null || b === undefined) return a == null && b == null;
+      return Math.abs(Number(a) - Number(b)) <= DRIFT_TOLERANCE;
+    }
+
+    /** One gap per observation, then adjacent gaps with the same result are combined. */
     function buildDriftPeriods(points) {
       const sorted = (points || []).slice().sort((a, b) => a.date.localeCompare(b.date));
       const periods = [];
       sorted.forEach((p) => {
         if (!p.prior_date) return;
-        const end = dayBefore(p.date);
+        const end = shiftDays(p.date, -1);
         if (end < p.prior_date) return;
         const drifting = hasDrift(p.amount);
-        periods.push({
+        const period = {
           start: p.prior_date,
           end,
           drifting,
           drift: drifting ? p.amount : null,
-        });
+        };
+        const prev = periods[periods.length - 1];
+        const contiguous = prev && shiftDays(prev.end, 1) === period.start;
+        const sameResult = prev && prev.drifting === period.drifting && (!period.drifting || sameDriftAmount(prev.drift, period.drift));
+        if (contiguous && sameResult) {
+          prev.end = period.end;
+          return;
+        }
+        periods.push(period);
       });
       return periods;
     }

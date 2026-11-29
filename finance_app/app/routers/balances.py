@@ -18,7 +18,6 @@ from app.services.balance_series import (
     DRIFT_TOLERANCE,
     balance_series,
     drift_series,
-    observations_in_range,
     recompute_daily_balances,
     record_balance_observation,
 )
@@ -103,7 +102,6 @@ def balances_api(
     )
     names = {row.id: row.account_name for row in account_rows}
     colors = account_color_map(account_rows)
-    observations = observations_in_range(db, account_ids=account_ids, start=start, end=end)
     drift = drift_series(db, account_ids=account_ids, start=start, end=end)
 
     datasets = []
@@ -114,7 +112,7 @@ def balances_api(
         datasets.append(
             {
                 "account_id": acct_id,
-                "label": f"{name} — computed",
+                "label": name,
                 "color": color,
                 "kind": "computed",
                 "points": [
@@ -123,23 +121,6 @@ def balances_api(
                 ],
             }
         )
-        obs_points = observations.get(acct_id, [])
-        if obs_points:
-            datasets.append(
-                {
-                    "account_id": acct_id,
-                    "label": f"{name} — observed",
-                    "color": color,
-                    "kind": "observed",
-                    "points": [
-                        {
-                            "date": as_of.isoformat(),
-                            "amount": float(amount),
-                        }
-                        for as_of, amount in obs_points
-                    ],
-                }
-            )
         drift_points = drift.get(acct_id, [])
         if drift_points:
             datasets.append(
