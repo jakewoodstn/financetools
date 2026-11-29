@@ -15,6 +15,7 @@ from app.models import Account, BankTransaction, ImportBatch, RawTransaction, Tr
 from app.services.app_settings import touch_last_import_at
 from app.services.balance_series import (
     BalanceReconciliation,
+    filing_date_for_snapshot,
     latest_observations,
     recompute_daily_balances,
     reconcile_observation,
@@ -251,6 +252,12 @@ def run_simplefin_import(
         and sf_account.balance is not None
         and observation_date is not None
     ):
+        observation_date = filing_date_for_snapshot(
+            db,
+            account_id,
+            observation_date,
+            sf_account.balance,
+        )
         record_balance_observation(
             db,
             account_id,

@@ -15,7 +15,7 @@ The first observation day is seeded as computed = observed (no prior).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import delete, func, select, text
@@ -126,6 +126,33 @@ def expected_balance_from_prior(
         )
     )
     return prior.amount + (txn_sum or Decimal("0"))
+
+
+def filing_date_for_snapshot(
+    db: Session,
+    account_id: int,
+    balance_date: date,
+    amount: Decimal,
+) -> date:
+    """Date to store for a live balance snapshot.
+
+    When the amount equals the ledger through the previous day, the snapshot was
+    taken before that day's posts. File it on the previous day unless that day
+    already has an observation. Otherwise keep balance_date.
+    """
+    prior_day = balance_date - timedelta(days=1)
+    expected = expected_balance_from_prior(db, account_id, prior_day)
+    if expected is None or abs(amount - expected) > DRIFT_TOLERANCE:
+        return balance_date
+    taken = db.scalar(
+        select(BalanceObservation.id).where(
+            BalanceObservation.account_id == account_id,
+            BalanceObservation.as_of_date == prior_day,
+        )
+    )
+    if taken is not None:
+        return balance_date
+    return prior_day
 
 
 def recompute_daily_balances(
