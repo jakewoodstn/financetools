@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
@@ -10,7 +11,9 @@ from app.config import settings
 from app.database import get_db
 from app.services import import_control as import_service
 from app.services.balance_series import latest_observations, recompute_daily_balances
+from app.services.calendar_dates import parse_calendar_date
 from app.services.csv_import import CsvImportError
+from app.services.manual_transactions import add_manual_transaction
 from app.services.promote_staging import (
     link_review_raw_to_bank,
     list_review_row_details,
@@ -262,4 +265,65 @@ async def run_csv_import(
         request=request,
         name="_import_result.html",
         context=_result_context(db, account_id, error=error, result=result),
+    )
+
+
+def _parse_manual_amount(value: str) -> Decimal:
+    text = (value or "").strip().replace(",", "").replace("$", "")
+    if not text:
+        raise ValueError("Amount is required")
+    negative = text.startswith("(") and text.endswith(")")
+    if negative:
+        text = text[1:-1].strip()
+    try:
+        amount = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid amount") from exc
+    if negative:
+        amount = -abs(amount)
+    return amount
+
+
+@router.post("/import/{account_id}/manual")
+def add_manual_import_transaction(
+    request: Request,
+    account_id: int,
+    db: Session = Depends(get_db),
+    transaction_date: str = Form(...),
+    amount: str = Form(...),
+    description: str = Form(...),
+):
+    error: str | None = None
+    txn = None
+    try:
+        parsed_date = parse_calendar_date(transaction_date)
+        parsed_amount = _parse_manual_amount(amount)
+        txn = add_manual_transaction(
+            db,
+            account_id=account_id,
+            transaction_date=parsed_date,
+            amount=parsed_amount,
+            description=description,
+        )
+        recompute_daily_balances(db, account_id=account_id, commit=True)
+    except ValueError as exc:
+        db.rollback()
+        error = str(exc)
+    except Exception as exc:
+        db.rollback()
+        error = str(exc) if str(exc).strip() else exc.__class__.__name__
+
+    latest_transaction_date = None
+    if error is None:
+        _imported_at, latest_transaction_date = import_service.account_import_stats(db, account_id)
+
+    return templates.TemplateResponse(
+        request=request,
+        name="_import_manual_result.html",
+        context={
+            "account_id": account_id,
+            "error": error,
+            "txn": txn,
+            "latest_transaction_date": latest_transaction_date,
+        },
     )

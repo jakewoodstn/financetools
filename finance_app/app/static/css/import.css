@@ -160,7 +160,7 @@ body {
 
 .import-actions-split {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem;
   margin-bottom: 0.25rem;
 }
@@ -176,6 +176,37 @@ body {
 .import-action-col .import-form {
   border-top: none;
   padding-top: 0;
+}
+
+.manual-form .hint {
+  margin: 0 0 0.75rem;
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.manual-form .field-row input[type="text"],
+.manual-form .field-row input[type="date"],
+.manual-form .file-label input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid #d8dde6;
+  border-radius: 4px;
+}
+
+.manual-result {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.manual-ok {
+  margin: 0;
+}
+
+.manual-error {
+  margin: 0;
+  color: #b91c1c;
 }
 
 .import-form-empty {

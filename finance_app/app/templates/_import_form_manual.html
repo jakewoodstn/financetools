@@ -1,0 +1,28 @@
+<form
+  class="import-form manual-form"
+  hx-post="/import/{{ account.id }}/manual"
+  hx-target="#manual-result-{{ account.id }}"
+  hx-swap="innerHTML"
+  hx-indicator="#manual-spinner-{{ account.id }}"
+  hx-on::after-request="if (event.detail.successful && !event.detail.xhr.responseText.includes('manual-error')) this.reset()"
+>
+  <h3 class="form-heading">Add transaction</h3>
+  <p class="hint">Writes straight to the ledger. Amount sign matches imported rows.</p>
+  <div class="field-row">
+    <label>
+      Date
+      <input type="date" name="transaction_date" required>
+    </label>
+    <label>
+      Amount
+      <input type="text" name="amount" inputmode="decimal" placeholder="-12.34" required>
+    </label>
+  </div>
+  <label class="file-label">
+    Description
+    <input type="text" name="description" maxlength="1000" required>
+  </label>
+  <button type="submit" class="btn-secondary">Add transaction</button>
+  <span id="manual-spinner-{{ account.id }}" class="htmx-indicator">Saving…</span>
+</form>
+<div id="manual-result-{{ account.id }}" class="manual-result"></div>

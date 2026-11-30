@@ -1,0 +1,12 @@
+{% from "_import_stats_macros.html" import format_txn_date, format_txn_date_short, format_currency %}
+{% if error %}
+<p class="error manual-error">{{ error }}</p>
+{% else %}
+<p class="manual-ok">
+  Added {{ txn.description }} on {{ txn.transaction_date.isoformat() }}
+  for {{ format_currency(txn.amount) }}
+  <span class="mono">external id {{ txn.external_id }}</span>
+</p>
+<dd id="latest-txn-date-{{ account_id }}" hx-swap-oob="true">{{ format_txn_date(latest_transaction_date) }}</dd>
+<span id="nav-txn-{{ account_id }}" hx-swap-oob="true">{{ format_txn_date_short(latest_transaction_date) }}</span>
+{% endif %}

@@ -23,6 +23,7 @@ def test_import_page_loads():
     assert "account-sidebar" in response.text
     assert "account-workspace" in response.text
     assert "import-actions-split" in response.text
+    assert "Add transaction" in response.text
     assert "Last import" in response.text
     assert "Latest txn date" in response.text
     assert "nav-bal-date-" in response.text
