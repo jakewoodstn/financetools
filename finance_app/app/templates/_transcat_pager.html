@@ -1,0 +1,35 @@
+{% if total_count > 0 %}
+<nav class="pager{% if pager_position %} pager-{{ pager_position }}{% endif %}" aria-label="Transaction pages">
+  <span class="pager-status">
+    {%- set range_start = ((page - 1) * page_size) + 1 -%}
+    {%- set range_end = page * page_size if page * page_size < total_count else total_count -%}
+    {{ range_start }}–{{ range_end }} of {{ total_count }}
+  </span>
+  <div class="pager-links">
+    {% if prev_page_href %}
+    <a class="btn-secondary pager-link" href="{{ prev_page_href }}">Previous</a>
+    {% else %}
+    <span class="btn-secondary pager-link is-disabled" aria-disabled="true">Previous</span>
+    {% endif %}
+    <span class="pager-page">Page {{ page }} / {{ total_pages }}</span>
+    {% if next_page_href %}
+    <a class="btn-secondary pager-link" href="{{ next_page_href }}">Next</a>
+    {% else %}
+    <span class="btn-secondary pager-link is-disabled" aria-disabled="true">Next</span>
+    {% endif %}
+    <label class="pager-size">
+      Per page
+      <input
+        type="number"
+        class="pager-size-input"
+        value="{{ page_size }}"
+        min="{{ page_size_min }}"
+        max="{{ page_size_max }}"
+        step="1"
+        inputmode="numeric"
+        aria-label="Transactions per page"
+      >
+    </label>
+  </div>
+</nav>
+{% endif %}

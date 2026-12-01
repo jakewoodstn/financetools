@@ -1,0 +1,246 @@
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services import classification_rules as rules
+
+
+def test_delete_rule_removes_rule_and_tags():
+    db = MagicMock()
+    rule = SimpleNamespace(id=9, payee_id=3)
+    db.scalar.return_value = rule
+    assert rules.delete_rule(db, 3) is True
+    db.execute.assert_called()
+    db.delete.assert_called_once_with(rule)
+    db.commit.assert_called_once()
+
+
+def test_delete_rule_missing():
+    db = MagicMock()
+    db.scalar.return_value = None
+    assert rules.delete_rule(db, 99) is False
+    db.delete.assert_not_called()
+
+
+def test_apply_rule_to_needs_stamps_bundle():
+    db = MagicMock()
+    bundle = rules.RuleBundle(
+        payee_id=4,
+        spending_category_id=7,
+        tag_ids=(1, 2),
+        tag_names=("Core", "Flex"),
+        source="user",
+    )
+    t1 = SimpleNamespace(id=10, payee_id=4, spending_category_id=None)
+    t2 = SimpleNamespace(id=11, payee_id=4, spending_category_id=None)
+    db.scalars.return_value.all.return_value = [t1, t2]
+
+    with patch.object(rules, "get_rule_for_payee", return_value=bundle):
+        with patch.object(rules, "apply_bundle_to_transaction") as apply:
+            n = rules.apply_rule_to_needs(db, 4)
+    assert n == 2
+    assert apply.call_count == 2
+    db.commit.assert_called_once()
+
+
+def test_apply_rule_to_needs_no_rule():
+    db = MagicMock()
+    with patch.object(rules, "get_rule_for_payee", return_value=None):
+        assert rules.apply_rule_to_needs(db, 4) == 0
+
+
+def test_upsert_rule_from_names_resolves_tags():
+    db = MagicMock()
+    tag_a = SimpleNamespace(id=10)
+    tag_b = SimpleNamespace(id=11)
+    bundle = rules.RuleBundle(
+        payee_id=5,
+        spending_category_id=2,
+        tag_ids=(10, 11),
+        tag_names=("A", "B"),
+        source="user",
+    )
+
+    with patch.object(rules.txn_service, "get_or_create_tag", side_effect=[tag_a, tag_b]) as get_tag:
+        with patch.object(rules, "upsert_rule") as upsert:
+            with patch.object(rules, "get_rule_for_payee", return_value=bundle):
+                result = rules.upsert_rule_from_names(
+                    db,
+                    payee_id=5,
+                    spending_category_id=2,
+                    tag_names=["A", "B", ""],
+                )
+    assert result.payee_id == 5
+    upsert.assert_called_once_with(
+        db,
+        payee_id=5,
+        spending_category_id=2,
+        tagged_event_ids=[10, 11],
+        source=rules.SOURCE_USER,
+    )
+    assert get_tag.call_count == 2
+
+
+def test_apply_selected_sums():
+    db = MagicMock()
+    with patch.object(rules, "apply_rule_to_needs", side_effect=[3, 0, 5]) as apply:
+        n = rules.apply_rules_to_needs_selected(db, [1, 2, 1, 3])
+    assert n == 8
+    # de-duped to 1, 2, 3
+    assert apply.call_count == 3
+
+
+def test_ignore_and_unignore_recommendation_roundtrip():
+    store = {}
+
+    def get_setting(db, key):
+        return store.get(key)
+
+    def set_setting(db, key, value, *, commit=False):
+        store[key] = value
+
+    db = MagicMock()
+    with patch("app.services.app_settings.get_setting", side_effect=get_setting):
+        with patch("app.services.app_settings.set_setting", side_effect=set_setting):
+            names = rules.ignore_recommendation(db, "Amazon")
+            assert names == ["Amazon"]
+            assert rules.list_ignored_recommendation_names(db) == ["Amazon"]
+            names = rules.unignore_recommendation(db, "amazon")
+            assert names == []
+            assert rules.list_ignored_recommendation_names(db) == []
+
+
+def test_link_candidate_groups_links_matching_keys():
+    from app.services.payee_normalize import payee_fingerprint
+
+    payee = SimpleNamespace(id=8, canonical_name="Publix")
+    raw = "PUBLIX #176 08/03 MOBILE PURCHASE FRANKLIN TN"
+    txn = SimpleNamespace(
+        payee_id=None,
+        description=raw,
+        bank_orig_description=raw,
+        orig_description=None,
+    )
+    key = f"desc:{payee_fingerprint(raw)}"
+    db = MagicMock()
+    db.get.return_value = payee
+    db.scalars.return_value.all.return_value = [txn]
+
+    with patch("app.services.payees._ensure_aliases"):
+        with patch.object(rules, "apply_rule_to_needs", return_value=4) as apply:
+            out_payee, linked, applied = rules.link_candidate_groups(
+                db,
+                payee_id=8,
+                group_keys=[key],
+                apply=True,
+            )
+    assert out_payee is payee
+    assert linked == 1
+    assert applied == 4
+    assert txn.payee_id == 8
+    assert txn.description == "Publix"
+    apply.assert_called_once()
+
+
+def test_rules_page_smoke_needs_and_manage():
+    empty = rules.PayeeRulePage(
+        items=[],
+        total=0,
+        page=1,
+        page_size=100,
+        total_pages=1,
+        needs_rows_covered=0,
+        rules_total=0,
+        missing_rule_count=0,
+    )
+    client = TestClient(app)
+    with patch.object(rules, "list_needs_payee_rows", return_value=empty):
+        with patch.object(rules, "list_all_rules", return_value=empty):
+            # Patch the service used by the page router import path.
+            with patch("app.routers.pages.rules_service.list_needs_payee_rows", return_value=empty):
+                with patch("app.routers.pages.rules_service.list_all_rules", return_value=empty):
+                    with patch("app.routers.pages.txn_service.list_categories", return_value=[]):
+                        with patch("app.routers.pages.txn_service.list_tags", return_value=[]):
+                            needs = client.get("/rules?view=needs")
+                            manage = client.get("/rules?view=manage")
+    assert needs.status_code == 200
+    assert "Payee matching" in needs.text
+    assert "Payees" in needs.text
+    assert manage.status_code == 200
+    assert "Category rules" in manage.text
+    assert "Delete removes the rule only" in manage.text
+
+
+def test_rules_api_list_endpoints_smoke():
+    empty = rules.PayeeRulePage(
+        items=[],
+        total=0,
+        page=1,
+        page_size=5,
+        total_pages=1,
+        needs_rows_covered=0,
+        rules_total=0,
+        missing_rule_count=0,
+    )
+    client = TestClient(app)
+    with patch("app.routers.api.rules_service.list_needs_payee_rows", return_value=empty):
+        with patch("app.routers.api.rules_service.list_all_rules", return_value=empty):
+            needs = client.get("/api/rules/payees?view=needs&page_size=5")
+            manage = client.get("/api/rules/payees?view=manage&page_size=5")
+    assert needs.status_code == 200
+    body = needs.json()
+    assert "items" in body
+    assert "total" in body
+    assert manage.status_code == 200
+    assert "items" in manage.json()
+
+
+def test_needs_row_folds_brand_candidates():
+    """Publix-like bank blobs recommend Publix and expose mapped samples."""
+    from app.services.payee_normalize import payee_fingerprint
+
+    raw = "PUBLIX #176 08/03 MOBILE PURCHASE FRANKLIN TN"
+    txn = SimpleNamespace(
+        id=1,
+        payee_id=None,
+        description=raw,
+        bank_orig_description=raw,
+        orig_description=None,
+        external_id=101,
+    )
+    payee = SimpleNamespace(id=9, canonical_name="Publix")
+    db = MagicMock()
+    db.execute.return_value.all.return_value = []  # no linked Needs
+    db.scalars.return_value.all.return_value = [9]  # rule payee ids
+    db.get.return_value = payee
+
+    with patch.object(rules, "get_rule_for_payee") as get_rule:
+        get_rule.return_value = rules.RuleBundle(
+            payee_id=9,
+            spending_category_id=3,
+            tag_ids=(1,),
+            tag_names=("Core",),
+            source="learned",
+        )
+        with patch.object(rules.txn_service, "category_label_for_id", return_value="Groceries"):
+            with patch.object(rules, "list_mapped_bank_texts", return_value=["PUBLIX #100 NASHVILLE TN"]):
+                with patch.object(rules, "_alias_names", return_value=("PUBLIX #100 NASHVILLE TN",)):
+                    with patch.object(rules, "_suggest_for_unlinked_group", return_value=("Publix", "brand")):
+                        with patch.object(rules, "_payee_by_name", return_value=payee):
+                            with patch.object(rules, "_ignored_name_keys", return_value=set()):
+                                with patch.object(rules, "collect_unlinked_groups", return_value={
+                                    f"desc:{payee_fingerprint(raw)}": [txn],
+                                }):
+                                    page = rules.list_needs_payee_rows(db, min_count=1, page_size=50)
+
+    assert page.total == 1
+    row = page.items[0]
+    assert row.payee_name == "Publix"
+    assert row.payee_id == 9
+    assert row.candidate_count == 1
+    assert raw in row.candidate_samples
+    assert row.mapped_samples == ("PUBLIX #100 NASHVILLE TN",)
+    assert row.recommendation_source == "brand"
+    assert f"desc:{payee_fingerprint(raw)}" in row.candidate_group_keys

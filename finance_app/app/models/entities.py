@@ -84,13 +84,28 @@ class CategoryRule(Base):
     __tablename__ = "category_rules"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    payee_id: Mapped[int] = mapped_column(ForeignKey("payees.id"))
+    payee_id: Mapped[int] = mapped_column(ForeignKey("payees.id"), unique=True)
     spending_category_id: Mapped[int] = mapped_column(ForeignKey("spending_categories.id"))
     source: Mapped[str] = mapped_column(String(50))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default="now()")
 
     payee: Mapped[Payee] = relationship(back_populates="category_rules")
     spending_category: Mapped[SpendingCategory] = relationship(back_populates="category_rules")
+    tags: Mapped[list["CategoryRuleTag"]] = relationship(
+        back_populates="category_rule",
+        cascade="all, delete-orphan",
+    )
+
+
+class CategoryRuleTag(Base):
+    __tablename__ = "category_rule_tags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    category_rule_id: Mapped[int] = mapped_column(ForeignKey("category_rules.id", ondelete="CASCADE"))
+    tagged_event_id: Mapped[int] = mapped_column(ForeignKey("tagged_events.id"))
+
+    category_rule: Mapped[CategoryRule] = relationship(back_populates="tags")
+    tagged_event: Mapped["TaggedEvent"] = relationship()
 
 
 class CategorySuggestion(Base):

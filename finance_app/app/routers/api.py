@@ -1,6 +1,9 @@
+import csv
+import io
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -11,12 +14,36 @@ from app.schemas.payee import (
     PayeeSuggestRequest,
     PayeeSuggestionOut,
 )
+from app.schemas.rules import (
+    ApplyRuleResult,
+    ApplySelectedRequest,
+    CreateRuleRequest,
+    IgnoreRequest,
+    IgnoredListOut,
+    LinkCandidatesRequest,
+    LinkCandidatesResult,
+    MatchesOut,
+    RuleListOut,
+    RuleRowOut,
+    UpsertRuleRequest,
+    UpsertRuleResult,
+)
 from app.schemas.transaction import (
+    ApplySimilarRequest,
+    ApplySimilarResult,
     ApproveCategoryRequest,
     ApproveCategoryResult,
+    AssignAndApproveRequest,
+    AssignAndApproveResult,
     AssignCategoryRequest,
     AssignCategoryResult,
     CategoryOut,
+    ClassificationApplyRequest,
+    ClassificationApplyResult,
+    ClassificationSuggestRequest,
+    ClassificationSuggestionOut,
+    SimilarCountRequest,
+    SimilarCountResult,
     SplitBundleOut,
     SplitLineOut,
     SplitReplaceRequest,
@@ -25,6 +52,7 @@ from app.schemas.transaction import (
     TagOut,
     TransactionOut,
 )
+from app.services import classification_rules as rules_service
 from app.services import payees as payee_service
 from app.services import splits as split_service
 from app.services import transactions as txn_service
@@ -45,7 +73,8 @@ def get_transactions(
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
     include_categorized: bool = Query(False),
-    limit: int = Query(500, le=500),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(txn_service.PAGE_SIZE),
     db: Session = Depends(get_db),
 ) -> list[TransactionOut]:
     account_ids = account if account else None
@@ -56,8 +85,9 @@ def get_transactions(
         start_date=start,
         end_date=end,
         include_categorized=include_categorized,
-        limit=limit,
-    )
+        page=page,
+        page_size=txn_service.clamp_page_size(page_size),
+    ).items
 
 
 @router.get("/categories", response_model=list[CategoryOut])
@@ -189,6 +219,99 @@ def approve_category(
     return ApproveCategoryResult(updated=updated)
 
 
+@router.post("/transactions/assign-and-approve", response_model=AssignAndApproveResult)
+def assign_and_approve(
+    body: AssignAndApproveRequest,
+    db: Session = Depends(get_db),
+) -> AssignAndApproveResult:
+    tag_names = [t.strip() for t in body.tag_names if t and t.strip()]
+    updated = txn_service.assign_and_approve(
+        db,
+        external_ids=body.transaction_ids,
+        category_id=body.category_id,
+        tag_names=tag_names,
+    )
+    if updated == 0:
+        raise HTTPException(status_code=404, detail="Category or transactions not found")
+    category_name = None
+    if body.category_id is not None:
+        category_name = txn_service.category_label_for_id(db, body.category_id)
+    return AssignAndApproveResult(
+        updated=updated,
+        category_id=body.category_id,
+        category_name=category_name,
+        tag_names=tag_names,
+    )
+
+
+@router.post("/transactions/similar-count", response_model=SimilarCountResult)
+def similar_count(
+    body: SimilarCountRequest,
+    db: Session = Depends(get_db),
+) -> SimilarCountResult:
+    return SimilarCountResult(
+        count=rules_service.count_similar_uncategorized(
+            db, source_external_id=body.transaction_id
+        )
+    )
+
+
+@router.post("/transactions/apply-similar", response_model=ApplySimilarResult)
+def apply_similar(
+    body: ApplySimilarRequest,
+    db: Session = Depends(get_db),
+) -> ApplySimilarResult:
+    result = rules_service.apply_to_similar(db, source_external_id=body.transaction_id)
+    return ApplySimilarResult(
+        updated=result.updated,
+        category_id=result.category_id,
+        tag_names=result.tag_names,
+    )
+
+
+@router.post(
+    "/transactions/classify/suggest",
+    response_model=ClassificationSuggestionOut | None,
+)
+def suggest_classification(
+    body: ClassificationSuggestRequest,
+    db: Session = Depends(get_db),
+) -> ClassificationSuggestionOut | None:
+    hit = rules_service.suggest_classification(db, external_ids=body.transaction_ids)
+    if hit is None:
+        return None
+    return ClassificationSuggestionOut(
+        payee_id=hit.payee_id,
+        payee_name=hit.payee_name,
+        category_id=hit.category_id,
+        category_name=hit.category_name,
+        tag_names=list(hit.tag_names),
+        source=hit.source,
+    )
+
+
+@router.post("/transactions/classify/apply", response_model=ClassificationApplyResult)
+def apply_classification(
+    body: ClassificationApplyRequest,
+    db: Session = Depends(get_db),
+) -> ClassificationApplyResult:
+    tag_names = [t.strip() for t in body.tag_names if t and t.strip()]
+    updated = rules_service.apply_classification_suggestion(
+        db,
+        external_ids=body.transaction_ids,
+        category_id=body.category_id,
+        tag_names=tag_names,
+    )
+    if updated == 0:
+        raise HTTPException(status_code=404, detail="Category or transactions not found")
+    return ClassificationApplyResult(
+        updated=updated,
+        category_id=body.category_id,
+        category_name=txn_service.category_label_for_id(db, body.category_id),
+        tag_names=tag_names,
+    )
+
+
 def _split_bundle_out(bundle: split_service.SplitBundle) -> SplitBundleOut:
     return SplitBundleOut(
         transaction_id=bundle.transaction_id,
@@ -247,3 +370,381 @@ def delete_splits(
     if not ok:
         raise HTTPException(status_code=404, detail="Transaction not found")
     return {"cleared": 1}
+
+
+def _rule_row_out(row: rules_service.PayeeRuleListRow) -> RuleRowOut:
+    return RuleRowOut(
+        payee_id=row.payee_id,
+        payee_name=row.payee_name,
+        needs_count=row.needs_count,
+        has_rule=row.has_rule,
+        category_id=row.category_id,
+        category_name=row.category_name,
+        tag_names=list(row.tag_names),
+        aliases=list(row.aliases),
+        source=row.source,
+        group_key=row.group_key,
+        created_at=row.created_at,
+        mapped_samples=list(row.mapped_samples),
+        mapped_count=row.mapped_count,
+        candidate_samples=list(row.candidate_samples),
+        candidate_count=row.candidate_count,
+        candidate_distinct_count=row.candidate_distinct_count,
+        candidate_group_keys=list(row.candidate_group_keys),
+        recommendation_source=row.recommendation_source,
+        is_clean_payee=row.is_clean_payee,
+    )
+
+
+def _rule_page_out(page: rules_service.PayeeRulePage) -> RuleListOut:
+    return RuleListOut(
+        items=[_rule_row_out(r) for r in page.items],
+        total=page.total,
+        page=page.page,
+        page_size=page.page_size,
+        total_pages=page.total_pages,
+        needs_rows_covered=page.needs_rows_covered,
+        rules_total=page.rules_total,
+        missing_rule_count=page.missing_rule_count,
+    )
+
+
+@router.get("/rules/payees", response_model=RuleListOut)
+def list_rule_payees(
+    db: Session = Depends(get_db),
+    view: str = Query(default="needs"),
+    q: str = Query(default=""),
+    has_rule: str = Query(default="any"),
+    min_count: int = Query(default=1, ge=1),
+    category_id: int | None = Query(default=None),
+    still_in_needs: str = Query(default="any"),
+    sort: str = Query(default="name"),
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=txn_service.PAGE_SIZE),
+) -> RuleListOut:
+    if view == "manage":
+        result = rules_service.list_all_rules(
+            db,
+            q=q or None,
+            category_id=category_id,
+            still_in_needs=still_in_needs,
+            sort=sort if sort in {"name", "needs"} else "name",
+            page=page,
+            page_size=page_size,
+        )
+    else:
+        result = rules_service.list_needs_payee_rows(
+            db,
+            q=q or None,
+            has_rule=has_rule if has_rule in {"any", "missing", "present"} else "any",
+            min_count=min_count,
+            start_date=start,
+            end_date=end,
+            page=page,
+            page_size=page_size,
+        )
+    return _rule_page_out(result)
+
+
+@router.put("/rules/{payee_id}", response_model=UpsertRuleResult)
+def upsert_payee_rule(
+    payee_id: int,
+    body: UpsertRuleRequest,
+    db: Session = Depends(get_db),
+) -> UpsertRuleResult:
+    from app.models import Payee
+
+    payee = db.get(Payee, payee_id)
+    if payee is None:
+        raise HTTPException(status_code=404, detail="Payee not found")
+    try:
+        bundle = rules_service.upsert_rule_from_names(
+            db,
+            payee_id=payee_id,
+            spending_category_id=body.category_id,
+            tag_names=body.tag_names,
+            commit=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    applied = 0
+    if body.apply:
+        applied = rules_service.apply_rule_to_needs(db, payee_id, commit=False)
+    db.commit()
+    return UpsertRuleResult(
+        payee_id=payee_id,
+        payee_name=payee.canonical_name,
+        category_id=bundle.spending_category_id,
+        category_name=txn_service.category_label_for_id(db, bundle.spending_category_id),
+        tag_names=list(bundle.tag_names),
+        applied=applied,
+    )
+
+
+@router.post("/rules", response_model=UpsertRuleResult)
+def create_payee_rule(
+    body: CreateRuleRequest,
+    db: Session = Depends(get_db),
+) -> UpsertRuleResult:
+    try:
+        payee, bundle, applied = rules_service.create_payee_and_rule(
+            db,
+            payee_name=body.payee_name,
+            spending_category_id=body.category_id,
+            tag_names=body.tag_names,
+            group_key=body.group_key,
+            apply=body.apply,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return UpsertRuleResult(
+        payee_id=payee.id,
+        payee_name=payee.canonical_name,
+        category_id=bundle.spending_category_id,
+        category_name=txn_service.category_label_for_id(db, bundle.spending_category_id),
+        tag_names=list(bundle.tag_names),
+        applied=applied,
+    )
+
+
+@router.post("/rules/{payee_id}/apply", response_model=ApplyRuleResult)
+def apply_payee_rule(
+    payee_id: int,
+    db: Session = Depends(get_db),
+) -> ApplyRuleResult:
+    if rules_service.get_rule_for_payee(db, payee_id) is None:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    updated = rules_service.apply_rule_to_needs(db, payee_id)
+    return ApplyRuleResult(updated=updated)
+
+
+@router.post("/rules/{payee_id}/link-candidates", response_model=LinkCandidatesResult)
+def link_payee_candidates(
+    payee_id: int,
+    body: LinkCandidatesRequest,
+    db: Session = Depends(get_db),
+) -> LinkCandidatesResult:
+    try:
+        payee, linked, applied = rules_service.link_candidate_groups(
+            db,
+            payee_id=payee_id,
+            group_keys=body.group_keys,
+            apply=body.apply,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return LinkCandidatesResult(
+        payee_id=payee.id,
+        payee_name=payee.canonical_name,
+        linked=linked,
+        applied=applied,
+    )
+
+
+@router.post("/rules/link-candidates", response_model=LinkCandidatesResult)
+def link_candidates_by_name(
+    body: LinkCandidatesRequest,
+    db: Session = Depends(get_db),
+) -> LinkCandidatesResult:
+    if not (body.payee_name or "").strip():
+        raise HTTPException(status_code=400, detail="payee_name is required")
+    try:
+        payee, linked, applied = rules_service.link_candidate_groups(
+            db,
+            payee_name=body.payee_name,
+            group_keys=body.group_keys,
+            apply=body.apply,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return LinkCandidatesResult(
+        payee_id=payee.id,
+        payee_name=payee.canonical_name,
+        linked=linked,
+        applied=applied,
+    )
+
+
+@router.post("/rules/apply-selected", response_model=ApplyRuleResult)
+def apply_selected_rules(
+    body: ApplySelectedRequest,
+    db: Session = Depends(get_db),
+) -> ApplyRuleResult:
+    updated = rules_service.apply_rules_to_needs_selected(db, body.payee_ids)
+    return ApplyRuleResult(updated=updated)
+
+
+@router.delete("/rules/{payee_id}", response_model=ApplyRuleResult)
+def delete_payee_rule(
+    payee_id: int,
+    db: Session = Depends(get_db),
+) -> ApplyRuleResult:
+    ok = rules_service.delete_rule(db, payee_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    return ApplyRuleResult(updated=1)
+
+
+def _resolve_matches(
+    db: Session,
+    *,
+    kind: str,
+    payee_id: int | None,
+    payee_name: str | None,
+    group_keys: list[str] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> MatchesOut:
+    name = (payee_name or "").strip()
+    if payee_id is not None and not name:
+        from app.models import Payee
+
+        payee = db.get(Payee, payee_id)
+        if payee is None:
+            raise HTTPException(status_code=404, detail="Payee not found")
+        name = payee.canonical_name
+    if not name and payee_id is None and not group_keys:
+        raise HTTPException(status_code=400, detail="payee_id, payee_name, or group_keys required")
+
+    if kind == "mapped":
+        if payee_id is None:
+            raise HTTPException(status_code=400, detail="payee_id required for mapped matches")
+        items = rules_service.list_mapped_bank_texts(db, payee_id)
+        return MatchesOut(
+            kind="mapped",
+            payee_id=payee_id,
+            payee_name=name or f"Payee {payee_id}",
+            count=len(items),
+            txn_count=len(items),
+            popover_max=rules_service.MATCHES_POPOVER_MAX,
+            items=items,
+            group_keys=[],
+        )
+
+    if kind == "needs":
+        items, txn_count = rules_service.list_needs_txn_lines(
+            db,
+            payee_id=payee_id,
+            group_keys=group_keys,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return MatchesOut(
+            kind="needs",
+            payee_id=payee_id,
+            payee_name=name or "Needs",
+            count=len(items),
+            txn_count=txn_count,
+            popover_max=rules_service.MATCHES_POPOVER_MAX,
+            items=items,
+            group_keys=list(group_keys or []),
+        )
+
+    items, keys, txn_count = rules_service.list_candidate_matches_for_payee(
+        db,
+        payee_id=payee_id,
+        payee_name=name or None,
+        group_keys=group_keys,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return MatchesOut(
+        kind="candidates",
+        payee_id=payee_id,
+        payee_name=name or "Matches",
+        count=len(items),
+        txn_count=txn_count,
+        popover_max=rules_service.MATCHES_POPOVER_MAX,
+        items=items,
+        group_keys=keys,
+    )
+
+
+@router.get("/rules/matches", response_model=MatchesOut)
+def get_rule_matches(
+    db: Session = Depends(get_db),
+    kind: str = Query(default="candidates"),
+    payee_id: int | None = Query(default=None),
+    payee_name: str | None = Query(default=None),
+    group_keys: str | None = Query(default=None),
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
+) -> MatchesOut:
+    kind_norm = kind if kind in {"candidates", "mapped", "needs"} else "candidates"
+    keys = [k for k in (group_keys or "").split("|") if k.strip()]
+    return _resolve_matches(
+        db,
+        kind=kind_norm,
+        payee_id=payee_id,
+        payee_name=payee_name,
+        group_keys=keys or None,
+        start_date=start,
+        end_date=end,
+    )
+
+
+@router.get("/rules/matches.csv")
+def download_rule_matches_csv(
+    db: Session = Depends(get_db),
+    kind: str = Query(default="candidates"),
+    payee_id: int | None = Query(default=None),
+    payee_name: str | None = Query(default=None),
+    group_keys: str | None = Query(default=None),
+    start: date | None = Query(default=None),
+    end: date | None = Query(default=None),
+) -> StreamingResponse:
+    kind_norm = kind if kind in {"candidates", "mapped", "needs"} else "candidates"
+    keys = [k for k in (group_keys or "").split("|") if k.strip()]
+    data = _resolve_matches(
+        db,
+        kind=kind_norm,
+        payee_id=payee_id,
+        payee_name=payee_name,
+        group_keys=keys or None,
+        start_date=start,
+        end_date=end,
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["payee_name", "kind", "bank_text"])
+    for text in data.items:
+        writer.writerow([data.payee_name, data.kind, text])
+    buf.seek(0)
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in data.payee_name)[:40]
+    filename = f"rules_{kind_norm}_{safe or 'payee'}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/rules/ignored", response_model=IgnoredListOut)
+def list_ignored_recommendations(db: Session = Depends(get_db)) -> IgnoredListOut:
+    return IgnoredListOut(names=rules_service.list_ignored_recommendation_names(db))
+
+
+@router.post("/rules/ignored", response_model=IgnoredListOut)
+def ignore_recommendation(
+    body: IgnoreRequest,
+    db: Session = Depends(get_db),
+) -> IgnoredListOut:
+    try:
+        names = rules_service.ignore_recommendation(db, body.payee_name, commit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IgnoredListOut(names=names)
+
+
+@router.delete("/rules/ignored", response_model=IgnoredListOut)
+def unignore_recommendation(
+    payee_name: str = Query(min_length=1),
+    db: Session = Depends(get_db),
+) -> IgnoredListOut:
+    try:
+        names = rules_service.unignore_recommendation(db, payee_name, commit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IgnoredListOut(names=names)

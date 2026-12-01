@@ -91,3 +91,60 @@ class ApproveCategoryRequest(BaseModel):
 
 class ApproveCategoryResult(BaseModel):
     updated: int
+
+
+class AssignAndApproveRequest(BaseModel):
+    transaction_ids: list[int] = Field(min_length=1)
+    category_id: int | None = None
+    tag_names: list[str] = Field(default_factory=list)
+
+
+class AssignAndApproveResult(BaseModel):
+    updated: int
+    category_id: int | None = None
+    category_name: str | None = None
+    tag_names: list[str] = Field(default_factory=list)
+
+
+class SimilarCountRequest(BaseModel):
+    transaction_id: int
+
+
+class SimilarCountResult(BaseModel):
+    count: int
+
+
+class ApplySimilarRequest(BaseModel):
+    transaction_id: int
+
+
+class ApplySimilarResult(BaseModel):
+    updated: int
+    category_id: int | None = None
+    tag_names: list[str] = Field(default_factory=list)
+
+
+class ClassificationSuggestRequest(BaseModel):
+    transaction_ids: list[int] = Field(min_length=1)
+
+
+class ClassificationSuggestionOut(BaseModel):
+    payee_id: int
+    payee_name: str
+    category_id: int
+    category_name: str
+    tag_names: list[str] = Field(default_factory=list)
+    source: str
+
+
+class ClassificationApplyRequest(BaseModel):
+    transaction_ids: list[int] = Field(min_length=1)
+    category_id: int
+    tag_names: list[str] = Field(default_factory=list)
+
+
+class ClassificationApplyResult(BaseModel):
+    updated: int
+    category_id: int
+    category_name: str | None = None
+    tag_names: list[str] = Field(default_factory=list)

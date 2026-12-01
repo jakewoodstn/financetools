@@ -1,7 +1,9 @@
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from math import ceil
 
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import Select, and_, case, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -19,9 +21,46 @@ from app.services.calendar_dates import local_today
 # category_status: 0 = needs categorization; -1 = approved (legacy convention)
 STATUS_NEEDS_CATEGORIZATION = 0
 STATUS_APPROVED = -1
-DEFAULT_LIMIT = 500
+PAGE_SIZE = 100
+PAGE_SIZE_MIN = 1
+PAGE_SIZE_MAX = 500
 FREQUENT_CAT_DAYS = 365
 FREQUENT_CAT_LIMIT = 12
+
+
+def clamp_page_size(page_size: int | None) -> int:
+    if page_size is None or page_size == "":
+        return PAGE_SIZE
+    try:
+        value = int(page_size)
+    except (TypeError, ValueError):
+        return PAGE_SIZE
+    return max(PAGE_SIZE_MIN, min(PAGE_SIZE_MAX, value))
+
+
+@dataclass(frozen=True)
+class TransactionPage:
+    items: list[TransactionOut]
+    total: int
+    page: int
+    page_size: int
+
+    @property
+    def total_pages(self) -> int:
+        if self.total <= 0:
+            return 1
+        return max(1, ceil(self.total / self.page_size))
+
+
+@dataclass(frozen=True)
+class TransactionStats:
+    count: int
+    credit: Decimal
+    debit: Decimal
+
+    @property
+    def net(self) -> Decimal:
+        return self.credit - self.debit
 
 
 def list_accounts(db: Session) -> list[Account]:
@@ -39,8 +78,15 @@ def _category_label():
     )
 
 
-def list_transactions(
-    db: Session,
+def _effective_date_expr():
+    return func.coalesce(
+        BankTransaction.accounting_date,
+        BankTransaction.transaction_date,
+    )
+
+
+def _apply_transaction_filters(
+    stmt: Select,
     *,
     account_id: int = 0,
     account_ids: list[int] | None = None,
@@ -52,33 +98,13 @@ def list_transactions(
     tag_ids: list[int] | None = None,
     amount: Decimal | None = None,
     match_any: bool = False,
-    limit: int = DEFAULT_LIMIT,
-) -> list[TransactionOut]:
-    category_label = _category_label()
-    effective_date = func.coalesce(
-        BankTransaction.accounting_date,
-        BankTransaction.transaction_date,
-    )
-
-    stmt = (
-        select(
-            BankTransaction,
-            category_label.label("category_name"),
-            Account.account_name,
-        )
-        .outerjoin(SpendingCategory, BankTransaction.spending_category_id == SpendingCategory.id)
-        .outerjoin(
-            SpendingCategoryGroup,
-            SpendingCategory.spending_category_group_id == SpendingCategoryGroup.id,
-        )
-        .join(Account, BankTransaction.account_id == Account.id)
-        .order_by(effective_date.desc(), BankTransaction.external_id.desc())
-        .limit(limit)
-    )
+) -> Select | None:
+    """Apply shared filters. Returns None when the account filter is an empty list."""
+    effective_date = _effective_date_expr()
 
     if account_ids is not None:
         if not account_ids:
-            return []
+            return None
         stmt = stmt.where(BankTransaction.account_id.in_(account_ids))
     elif account_id:
         stmt = stmt.where(BankTransaction.account_id == account_id)
@@ -111,10 +137,74 @@ def list_transactions(
 
     if keyword_clauses:
         stmt = stmt.where(or_(*keyword_clauses) if match_any else and_(*keyword_clauses))
+    return stmt
 
+
+def list_transactions(
+    db: Session,
+    *,
+    account_id: int = 0,
+    account_ids: list[int] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    include_categorized: bool = False,
+    payee: str | None = None,
+    category_ids: list[int] | None = None,
+    tag_ids: list[int] | None = None,
+    amount: Decimal | None = None,
+    match_any: bool = False,
+    page: int = 1,
+    page_size: int = PAGE_SIZE,
+) -> TransactionPage:
+    page = max(1, int(page or 1))
+    page_size = clamp_page_size(page_size)
+    filter_kwargs = dict(
+        account_id=account_id,
+        account_ids=account_ids,
+        start_date=start_date,
+        end_date=end_date,
+        include_categorized=include_categorized,
+        payee=payee,
+        category_ids=category_ids,
+        tag_ids=tag_ids,
+        amount=amount,
+        match_any=match_any,
+    )
+
+    count_stmt = _apply_transaction_filters(
+        select(func.count()).select_from(BankTransaction),
+        **filter_kwargs,
+    )
+    if count_stmt is None:
+        return TransactionPage(items=[], total=0, page=1, page_size=page_size)
+    total = int(db.scalar(count_stmt) or 0)
+    total_pages = max(1, ceil(total / page_size)) if total else 1
+    if page > total_pages:
+        page = total_pages
+
+    category_label = _category_label()
+    effective_date = _effective_date_expr()
+    stmt = _apply_transaction_filters(
+        select(
+            BankTransaction,
+            category_label.label("category_name"),
+            Account.account_name,
+        )
+        .outerjoin(SpendingCategory, BankTransaction.spending_category_id == SpendingCategory.id)
+        .outerjoin(
+            SpendingCategoryGroup,
+            SpendingCategory.spending_category_group_id == SpendingCategoryGroup.id,
+        )
+        .join(Account, BankTransaction.account_id == Account.id)
+        .order_by(effective_date.desc(), BankTransaction.external_id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size),
+        **filter_kwargs,
+    )
+    assert stmt is not None
     rows = db.execute(stmt).all()
     if not rows:
-        return []
+        return TransactionPage(items=[], total=total, page=page, page_size=page_size)
 
     txn_ids = [txn.id for txn, _, _ in rows]
     tag_map = _tags_by_transaction_id(db, txn_ids)
@@ -152,7 +242,57 @@ def list_transactions(
                 is_split=is_split,
             )
         )
-    return results
+    return TransactionPage(items=results, total=total, page=page, page_size=page_size)
+
+
+def transaction_stats(
+    db: Session,
+    *,
+    account_id: int = 0,
+    account_ids: list[int] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    include_categorized: bool = False,
+    payee: str | None = None,
+    category_ids: list[int] | None = None,
+    tag_ids: list[int] | None = None,
+    amount: Decimal | None = None,
+    match_any: bool = False,
+) -> TransactionStats:
+    """Totals for the full filtered set (not just the current page)."""
+    credit = func.coalesce(
+        func.sum(case((BankTransaction.amount > 0, BankTransaction.amount), else_=0)),
+        0,
+    )
+    debit = func.coalesce(
+        func.sum(case((BankTransaction.amount < 0, -BankTransaction.amount), else_=0)),
+        0,
+    )
+    stmt = _apply_transaction_filters(
+        select(
+            func.count().label("count"),
+            credit.label("credit"),
+            debit.label("debit"),
+        ).select_from(BankTransaction),
+        account_id=account_id,
+        account_ids=account_ids,
+        start_date=start_date,
+        end_date=end_date,
+        include_categorized=include_categorized,
+        payee=payee,
+        category_ids=category_ids,
+        tag_ids=tag_ids,
+        amount=amount,
+        match_any=match_any,
+    )
+    if stmt is None:
+        return TransactionStats(count=0, credit=Decimal("0"), debit=Decimal("0"))
+    row = db.execute(stmt).one()
+    return TransactionStats(
+        count=int(row.count or 0),
+        credit=Decimal(row.credit or 0),
+        debit=Decimal(row.debit or 0),
+    )
 
 
 def _tags_by_transaction_id(db: Session, txn_ids: list[int]) -> dict[int, list[str]]:
@@ -454,7 +594,7 @@ def approve_categories(
     external_ids: list[int],
     commit: bool = True,
 ) -> int:
-    """Commit categorization: set category_status to approved (-1)."""
+    """Commit categorization: set category_status to approved (-1) and learn rules."""
     if not external_ids:
         return 0
     txns = list(
@@ -464,11 +604,38 @@ def approve_categories(
     )
     for txn in txns:
         txn.category_status = STATUS_APPROVED
+
+    from app.services.classification_rules import learn_from_transactions
+
+    learn_from_transactions(db, external_ids)
+
     if commit:
         db.commit()
     else:
         db.flush()
     return len(txns)
+
+
+def assign_and_approve(
+    db: Session,
+    *,
+    external_ids: list[int],
+    category_id: int | None = None,
+    tag_names: list[str] | None = None,
+    commit: bool = True,
+) -> int:
+    """Assign category, attach tags, approve, and learn payee rules in one step."""
+    if not external_ids:
+        return 0
+    if category_id is not None:
+        assigned = assign_categories(
+            db, external_ids=external_ids, category_id=category_id, commit=False
+        )
+        if assigned == 0:
+            return 0
+    for name in tag_names or []:
+        attach_tag(db, external_ids=external_ids, tag_name=name, commit=False)
+    return approve_categories(db, external_ids=external_ids, commit=commit)
 
 
 def category_label_for_id(db: Session, category_id: int) -> str | None:

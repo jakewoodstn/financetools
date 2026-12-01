@@ -42,13 +42,14 @@ _BRAND_ENTRIES: list[tuple[str, tuple[str, ...]]] = [
     _entry("Casey's", "CASEYS", "CASEY S GENERAL", "CASEYS GENERAL"),
     _entry("Buc-ee's", "BUCEES", "BUC EES"),
     _entry("Costco Gas", "COSTCO GAS", "COSTCO FUEL"),
-    _entry("Sam's Club Fuel", "SAMS CLUB FUEL", "SAM S CLUB FUEL"),
+    _entry("Sam's Club Fuel", "SAMS CLUB FUEL", "SAM S CLUB FUEL", "SAMSCLUB FUEL"),
     # --- Retailers ---
     _entry("Amazon", "AMZN", "AMAZON MKTPLACE", "AMAZON.COM", "AMZN MKTP", "AMAZON MARKETPLACE"),
     _entry("Walmart", "WAL MART", "WAL-MART", "WM SUPERCENTER", "WALMART.COM"),
     _entry("Target", "TARGET.COM"),
     _entry("Costco", "COSTCO WHSE", "COSTCO.COM"),
-    _entry("Sam's Club", "SAMS CLUB", "SAM S CLUB"),
+    # Banks often omit the space: SAMSCLUB #6249 …
+    _entry("Sam's Club", "SAMS CLUB", "SAM S CLUB", "SAMSCLUB"),
     _entry("Home Depot", "THE HOME DEPOT", "HOMEDEPOT"),
     _entry("Lowe's", "LOWES", "LOWE S"),
     _entry("Best Buy", "BESTBUY"),

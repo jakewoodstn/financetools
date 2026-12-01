@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="en" style="{{ ui_theme_style }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if view_mode == "manage" %}Category rules{% else %}Payees{% endif %}</title>
+  <link rel="stylesheet" href="/static/css/rules.css">
+  <link rel="stylesheet" href="/static/css/theme.css">
+  <link rel="stylesheet" href="/static/css/account_colors.css">
+</head>
+<body>
+  <header class="page-header">
+    {% include "_nav.html" %}
+    <h1>{% if view_mode == "manage" %}Category rules{% else %}Payees{% endif %}</h1>
+    <p class="subtitle">
+      {% if view_mode == "manage" %}
+      Browse, edit, or delete saved category + tag mappings per payee
+      {% else %}
+      Match messy bank text to clean payees, then stamp category + tags onto Needs
+      {% endif %}
+    </p>
+  </header>
+
+  <main class="layout">
+    <aside class="panel gutter-panel">
+      <form class="filters" method="get" action="/rules" id="rules-filters">
+        <input type="hidden" name="view" value="{{ view_mode }}">
+        <input type="hidden" name="page_size" value="{{ page_size }}">
+
+        {% if view_mode == "needs" %}
+        <h2>Timeline</h2>
+        <label>
+          Start
+          <input type="date" id="filter-start" name="start" value="{{ start_date }}" required>
+        </label>
+        <label>
+          End
+          <input type="date" id="filter-end" name="end" value="{{ end_date }}" required>
+        </label>
+        <div class="preset-grid">
+          <button type="button" class="btn-secondary preset" data-range="mtd">MTD</button>
+          <button type="button" class="btn-secondary preset" data-range="last-month">Last mo</button>
+          <button type="button" class="btn-secondary preset" data-range="since-last-month">Since last mo</button>
+          <button type="button" class="btn-secondary preset" data-range="qtd">QTD</button>
+          <button type="button" class="btn-secondary preset" data-range="ytd">YTD</button>
+          <button type="button" class="btn-secondary preset" data-range="last-year">Last yr</button>
+          <button type="button" class="btn-secondary preset" data-days="90">90d</button>
+          <button type="button" class="btn-secondary preset" data-days="365">1y</button>
+          <button type="button" class="btn-secondary preset" data-days="1825">5y</button>
+        </div>
+
+        <h2>Has category</h2>
+        <div class="filter-section">
+          <label class="radio-row"><input type="radio" name="has_rule" value="any" {% if has_rule == "any" %}checked{% endif %}> Any</label>
+          <label class="radio-row"><input type="radio" name="has_rule" value="missing" {% if has_rule == "missing" %}checked{% endif %}> Missing</label>
+          <label class="radio-row"><input type="radio" name="has_rule" value="present" {% if has_rule == "present" %}checked{% endif %}> Present</label>
+        </div>
+        <label>
+          Min needs count
+          <input type="number" name="min_count" value="{{ min_count }}" min="1" step="1">
+        </label>
+        {% else %}
+        <h2>Still in Needs</h2>
+        <div class="filter-section">
+          <label class="radio-row"><input type="radio" name="still_in_needs" value="any" {% if still_in_needs == "any" %}checked{% endif %}> Any</label>
+          <label class="radio-row"><input type="radio" name="still_in_needs" value="yes" {% if still_in_needs == "yes" %}checked{% endif %}> Has open Needs</label>
+          <label class="radio-row"><input type="radio" name="still_in_needs" value="no" {% if still_in_needs == "no" %}checked{% endif %}> No open Needs</label>
+        </div>
+        <label>
+          Category
+          <select name="category">
+            <option value="">Any</option>
+            {% for cat in categories if cat.category_id > 0 %}
+            <option value="{{ cat.category_id }}" {% if selected_category_id == cat.category_id %}selected{% endif %}>
+              {{ cat.category_name }}
+            </option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>
+          Sort
+          <select name="sort">
+            <option value="name" {% if sort == "name" %}selected{% endif %}>Name</option>
+            <option value="needs" {% if sort == "needs" %}selected{% endif %}>Most needs</option>
+          </select>
+        </label>
+        {% endif %}
+
+        <label>
+          Search
+          <input type="text" name="q" value="{{ q }}" placeholder="Payee…" autocomplete="off">
+        </label>
+        <button type="submit" class="btn-primary">Update list</button>
+
+        {% if view_mode == "needs" %}
+        <div class="ignored-panel">
+          <button type="button" class="btn-link" id="open-ignored-popover">
+            Ignored recs ({{ ignored_recommendations | length }})
+          </button>
+        </div>
+        {% endif %}
+      </form>
+    </aside>
+
+    <section class="panel">
+      <div class="view-toggle">
+        {% if view_mode == "needs" %}
+        <span class="btn-primary">Payee matching</span>
+        <a class="btn-secondary" href="/rules?view=manage">Category rules</a>
+        {% else %}
+        <a class="btn-secondary" href="/rules?view=needs&amp;start={{ start_date }}&amp;end={{ end_date }}">Payee matching</a>
+        <span class="btn-primary">Category rules</span>
+        {% endif %}
+      </div>
+
+      <div class="stats-row">
+        {% if view_mode == "needs" %}
+        <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Needs rows covered</span></div>
+        <div class="stat"><strong>{{ missing_rule_count }}</strong><span>Missing category</span></div>
+        <div class="stat"><strong>{{ rules_total }}</strong><span>Payees with category</span></div>
+        {% else %}
+        <div class="stat"><strong>{{ rules_total }}</strong><span>Saved category mappings</span></div>
+        <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Open Needs on listed payees</span></div>
+        {% endif %}
+      </div>
+
+      {% if rows %}
+      <div class="rule-list" id="rule-list">
+        {% for row in rows %}
+        <article
+          class="rule-row"
+          data-payee-id="{{ row.payee_id if row.payee_id is not none else '' }}"
+          data-group-key="{{ row.group_key }}"
+          data-payee-name="{{ row.payee_name }}"
+          data-category-id="{{ row.category_id if row.category_id is not none else '' }}"
+          data-tags="{{ row.tag_names | join(',') }}"
+          data-needs="{{ row.needs_count }}"
+          data-has-rule="{{ 1 if row.has_rule else 0 }}"
+          data-candidate-keys="{{ row.candidate_group_keys | join('|') }}"
+          data-candidate-count="{{ row.candidate_count }}"
+        >
+          <div class="rule-row-main">
+            {% if view_mode == "needs" and row.has_rule and row.payee_id is not none %}
+            <div class="select-col">
+              <input type="checkbox" class="row-select" value="{{ row.payee_id }}">
+            </div>
+            {% endif %}
+            <div class="rule-meta">
+              <div class="rule-title">
+                <span>{{ row.payee_name }}</span>
+                {% if view_mode == "needs" %}
+                <span class="pill{% if row.has_rule %} is-on{% endif %}">{{ "Has category" if row.has_rule else "No category" }}</span>
+                {% if row.recommendation_source %}
+                <span class="pill is-on">Suggested via {{ row.recommendation_source }}</span>
+                {% endif %}
+                {% endif %}
+                <span class="pill">{{ row.needs_count }} needs</span>
+                {% if row.candidate_count and view_mode == "needs" %}
+                <span class="pill">{{ row.candidate_count }} to link</span>
+                {% endif %}
+                {% if row.created_at and view_mode == "manage" %}
+                <span class="pill">Saved {{ row.created_at }}</span>
+                {% endif %}
+              </div>
+              <p class="rule-detail">
+                {% if row.has_rule %}
+                  {{ row.category_name or ("Category " ~ row.category_id) }}{% if row.tag_names %} · {{ row.tag_names | join(", ") }}{% endif %}
+                {% elif view_mode == "needs" and row.recommendation_source %}
+                  Recommended clean payee — link messy bank text, then stamp category/tags
+                {% elif view_mode == "needs" %}
+                  No clean-payee suggestion yet — name it or set category + tags manually
+                {% else %}
+                  Set category + tags, then save or apply
+                {% endif %}
+              </p>
+
+              {% if view_mode == "needs" and row.needs_count %}
+              <div class="sample-block" data-match-kind="needs" data-match-count="{{ row.needs_count }}">
+                <div class="sample-label-row">
+                  <div class="sample-label">Needs transactions ({{ row.needs_count }})</div>
+                  <div class="sample-actions">
+                    {% if row.needs_count <= matches_popover_max %}
+                    <button type="button" class="btn-link btn-view-matches" data-kind="needs">View all</button>
+                    {% endif %}
+                    <button type="button" class="btn-link btn-download-matches" data-kind="needs">Download CSV</button>
+                  </div>
+                </div>
+              </div>
+              {% endif %}
+
+              {% if view_mode == "needs" and row.mapped_count %}
+              <div class="sample-block" data-match-kind="mapped" data-match-count="{{ row.mapped_count }}">
+                <div class="sample-label-row">
+                  <div class="sample-label">Already maps to ({{ row.mapped_count }})</div>
+                  <div class="sample-actions">
+                    {% if row.mapped_count <= matches_popover_max %}
+                    <button type="button" class="btn-link btn-view-matches" data-kind="mapped">View all</button>
+                    {% endif %}
+                    <button type="button" class="btn-link btn-download-matches" data-kind="mapped">Download CSV</button>
+                  </div>
+                </div>
+                <ul class="sample-list">
+                  {% for sample in row.mapped_samples %}
+                  <li><code>{{ sample }}</code></li>
+                  {% endfor %}
+                </ul>
+              </div>
+              {% endif %}
+
+              {% if view_mode == "needs" and row.candidate_count %}
+              <div class="sample-block" data-match-kind="candidates" data-match-count="{{ row.candidate_distinct_count }}">
+                <div class="sample-label-row">
+                  <div class="sample-label">
+                    {% if row.is_clean_payee or row.recommendation_source %}
+                    Suggested Needs matches ({{ row.candidate_distinct_count }} distinct / {{ row.candidate_count }} txns)
+                    {% else %}
+                    Distinct bank text ({{ row.candidate_distinct_count }})
+                    {% endif %}
+                  </div>
+                  <div class="sample-actions">
+                    {% if row.candidate_distinct_count <= matches_popover_max %}
+                    <button type="button" class="btn-link btn-view-matches" data-kind="candidates">View all</button>
+                    {% endif %}
+                    <button type="button" class="btn-link btn-download-matches" data-kind="candidates">Download CSV</button>
+                  </div>
+                </div>
+                <ul class="sample-list">
+                  {% for sample in row.candidate_samples %}
+                  <li><code>{{ sample }}</code></li>
+                  {% endfor %}
+                </ul>
+              </div>
+              {% endif %}
+            </div>
+            <div class="rule-actions">
+              {% if view_mode == "needs" and row.candidate_count and (row.is_clean_payee or row.recommendation_source or row.payee_id is not none) %}
+              <button type="button" class="btn-primary btn-link-candidates">
+                Link {{ row.candidate_count }}{% if row.has_rule %} &amp; stamp{% endif %}
+              </button>
+              {% endif %}
+              {% if view_mode == "needs" and (row.recommendation_source or row.is_clean_payee) %}
+              <button type="button" class="btn-secondary btn-ignore">Ignore rec</button>
+              {% endif %}
+              {% if view_mode == "needs" %}
+              <button type="button" class="btn-secondary btn-manual-edit">Manual edit</button>
+              <button type="button" class="btn-secondary btn-edit">{{ "Edit category" if row.has_rule else "Set category" }}</button>
+              {% if row.has_rule and row.payee_id is not none and row.needs_count > 0 %}
+              <button type="button" class="btn-secondary btn-apply">Stamp onto Needs</button>
+              {% endif %}
+              {% else %}
+              <button type="button" class="btn-secondary btn-edit">{{ "Edit" if row.has_rule else "Set mapping" }}</button>
+              {% if row.has_rule and row.payee_id is not none and row.needs_count > 0 %}
+              <button type="button" class="btn-secondary btn-apply">Apply to Needs</button>
+              {% endif %}
+              {% if row.payee_id is not none %}
+              <button type="button" class="btn-secondary btn-delete">Delete</button>
+              {% endif %}
+              {% endif %}
+            </div>
+          </div>
+          <div class="rule-editor" hidden></div>
+          <div class="confirm-box" hidden></div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="empty">{% if view_mode == "needs" %}No news in this timeline — try widening dates or clearing filters.{% else %}No rows match these filters.{% endif %}</p>
+      {% endif %}
+
+      {% if view_mode == "needs" %}
+      <div class="footer-bar">
+        <span id="selection-label">Selection: 0</span>
+        <button type="button" class="btn-primary" id="apply-selected" disabled>Apply selected</button>
+      </div>
+      {% else %}
+      <div class="footer-bar">
+        <span class="rule-detail">Delete removes the rule only — past stamps stay until you re-categorize.</span>
+      </div>
+      {% endif %}
+
+      {% set pager_position = "bottom" %}
+      {% include "_transcat_pager.html" %}
+    </section>
+  </main>
+
+  <div class="status-toast" id="toast" role="status"></div>
+
+  <div class="matches-popover" id="matches-popover" hidden>
+    <div class="matches-popover-card" role="dialog" aria-modal="true" aria-labelledby="matches-popover-title">
+      <div class="matches-popover-header">
+        <strong id="matches-popover-title">Matches</strong>
+        <button type="button" class="btn-link" id="matches-popover-close">Close</button>
+      </div>
+      <p class="rule-detail" id="matches-popover-sub"></p>
+      <ul class="sample-list" id="matches-popover-list"></ul>
+      <div class="rule-actions">
+        <button type="button" class="btn-secondary" id="matches-popover-download">Download CSV</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="matches-popover" id="ignored-popover" hidden>
+    <div class="matches-popover-card" role="dialog" aria-modal="true" aria-labelledby="ignored-popover-title">
+      <div class="matches-popover-header">
+        <strong id="ignored-popover-title">Ignored recommendations</strong>
+        <button type="button" class="btn-link" id="ignored-popover-close">Close</button>
+      </div>
+      <p class="rule-detail">These clean payees won’t be suggested on Needs. Restore to bring them back.</p>
+      {% if ignored_recommendations %}
+      <ul class="ignored-list" id="ignored-list">
+        {% for name in ignored_recommendations %}
+        <li>
+          <span>{{ name }}</span>
+          <button type="button" class="btn-link btn-unignore" data-name="{{ name }}">Restore</button>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="hint" id="ignored-empty">None yet — use Ignore rec on a recommendation.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <script>
+    const CATEGORIES = {{ category_options | tojson }};
+    const ALL_TAGS = {{ tag_names | tojson }};
+    const POPOVER_MAX = {{ matches_popover_max | tojson }};
+    const START_DATE = {{ start_date | default('', true) | tojson }};
+    const END_DATE = {{ end_date | default('', true) | tojson }};
+    const VIEW = {{ view_mode | tojson }};
+    const isPayeeView = VIEW !== "manage";
+
+    function toast(msg, isErr) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("is-on");
+      el.classList.toggle("is-err", !!isErr);
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("is-on"), 3200);
+    }
+
+    async function api(url, opts) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        ...opts,
+      });
+      let body = null;
+      try { body = await res.json(); } catch (_) {}
+      if (!res.ok) {
+        const detail = body && (body.detail || body.message) || res.statusText;
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+      }
+      return body;
+    }
+
+    function parseTags(raw) {
+      return (raw || "").split(",").map(s => s.trim()).filter(Boolean);
+    }
+
+    function bindTagInput(editor) {
+      editor.querySelector(".edit-tag-input")?.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const chipRow = editor.querySelector(".edit-tags");
+        const val = e.target.value.trim();
+        if (!val || !chipRow) return;
+        const existing = [...chipRow.querySelectorAll(".tag-chip")].map(c => c.dataset.tag.toLowerCase());
+        if (!existing.includes(val.toLowerCase())) chipRow.appendChild(makeChip(val, chipRow));
+        e.target.value = "";
+      });
+    }
+
+    function categoryOptionsHtml(categoryId) {
+      return CATEGORIES.map(c =>
+        `<option value="${c.category_id}" ${String(c.category_id) === String(categoryId) ? "selected" : ""}>${escapeHtml(c.category_name)}</option>`
+      ).join("");
+    }
+
+    function renderEditor(row) {
+      const editor = row.querySelector(".rule-editor");
+      const categoryId = row.dataset.categoryId || "";
+      const tags = parseTags(row.dataset.tags);
+      const name = row.dataset.payeeName;
+      editor.innerHTML = `
+        <p class="rule-detail">Payee: <strong>${escapeHtml(name)}</strong></p>
+        <div class="rule-editor-grid">
+          <label>Category
+            <select class="edit-category">
+              ${categoryOptionsHtml(categoryId)}
+            </select>
+          </label>
+          <label>Tags
+            <div class="tag-chip-row edit-tags"></div>
+            <input type="text" class="edit-tag-input" list="tag-suggestions" placeholder="Add tag, Enter">
+          </label>
+        </div>
+        <div class="rule-actions">
+          <button type="button" class="btn-secondary btn-cancel-edit">Cancel</button>
+          <button type="button" class="btn-secondary btn-save">${isPayeeView ? "Save category" : "Save mapping"}</button>
+          <button type="button" class="btn-primary btn-save-apply">${isPayeeView ? "Save &amp; stamp" : "Save &amp; apply"}</button>
+        </div>
+      `;
+      const chipRow = editor.querySelector(".edit-tags");
+      tags.forEach(t => chipRow.appendChild(makeChip(t, chipRow)));
+      editor.hidden = false;
+      row.classList.add("is-editing");
+      bindTagInput(editor);
+      editor.querySelector(".btn-cancel-edit").onclick = () => closeEditor(row);
+      editor.querySelector(".btn-save").onclick = () => saveRow(row, false);
+      editor.querySelector(".btn-save-apply").onclick = () => saveRow(row, true);
+    }
+
+    function renderManualEditor(row) {
+      const editor = row.querySelector(".rule-editor");
+      const categoryId = row.dataset.categoryId || "";
+      const tags = parseTags(row.dataset.tags);
+      const suggested = row.dataset.payeeName || "";
+      const hasCandidates = Number(row.dataset.candidateCount || 0) > 0;
+      editor.innerHTML = `
+        <p class="rule-detail">
+          Manually set the clean payee name${hasCandidates ? ", then link the Needs bank text below" : ""}.
+        </p>
+        <div class="rule-editor-grid">
+          <label>Clean payee name
+            <input type="text" class="edit-payee-name" value="${escapeHtml(suggested)}" list="payee-suggestions" autocomplete="off" placeholder="e.g. Publix">
+          </label>
+          <label>Category (optional)
+            <select class="edit-category">
+              <option value="">— none —</option>
+              ${categoryOptionsHtml(categoryId)}
+            </select>
+          </label>
+        </div>
+        <label>Tags
+          <div class="tag-chip-row edit-tags"></div>
+          <input type="text" class="edit-tag-input" list="tag-suggestions" placeholder="Add tag, Enter">
+        </label>
+        <div class="rule-actions">
+          <button type="button" class="btn-secondary btn-cancel-edit">Cancel</button>
+          <button type="button" class="btn-secondary btn-manual-link"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Save &amp; link" : "Nothing to link"}</button>
+          <button type="button" class="btn-primary btn-manual-stamp"${hasCandidates ? "" : " disabled"}>Save, link &amp; stamp</button>
+        </div>
+      `;
+      const chipRow = editor.querySelector(".edit-tags");
+      tags.forEach(t => chipRow.appendChild(makeChip(t, chipRow)));
+      editor.hidden = false;
+      row.classList.add("is-editing");
+      bindTagInput(editor);
+
+      const nameInput = editor.querySelector(".edit-payee-name");
+      let suggestTimer = null;
+      nameInput.addEventListener("input", () => {
+        clearTimeout(suggestTimer);
+        const q = nameInput.value.trim();
+        if (q.length < 1) return;
+        suggestTimer = setTimeout(async () => {
+          try {
+            const hits = await api(`/api/payees?q=${encodeURIComponent(q)}&limit=12`);
+            const dl = document.getElementById("payee-suggestions");
+            if (!dl) return;
+            dl.innerHTML = "";
+            hits.forEach((h) => {
+              const opt = document.createElement("option");
+              opt.value = h.canonical_name;
+              dl.appendChild(opt);
+            });
+          } catch (_) { /* ignore autocomplete errors */ }
+        }, 200);
+      });
+
+      editor.querySelector(".btn-cancel-edit").onclick = () => closeEditor(row);
+      editor.querySelector(".btn-manual-link").onclick = () => saveManualEdit(row, false);
+      editor.querySelector(".btn-manual-stamp").onclick = () => saveManualEdit(row, true);
+    }
+
+    async function saveManualEdit(row, stamp) {
+      const editor = row.querySelector(".rule-editor");
+      const payeeName = (editor.querySelector(".edit-payee-name")?.value || "").trim();
+      if (!payeeName) {
+        toast("Enter a clean payee name", true);
+        return;
+      }
+      const categoryRaw = editor.querySelector(".edit-category")?.value || "";
+      const categoryId = categoryRaw ? Number(categoryRaw) : null;
+      const tagNames = [...editor.querySelectorAll(".edit-tags .tag-chip")].map(c => c.dataset.tag);
+      const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
+      if (!keys.length) {
+        toast("No Needs groups to link for this row", true);
+        return;
+      }
+      if (stamp && !categoryId) {
+        toast("Pick a category to stamp, or use Save & link", true);
+        return;
+      }
+      try {
+        const linkResult = await api("/api/rules/link-candidates", {
+          method: "POST",
+          body: JSON.stringify({
+            group_keys: keys,
+            payee_name: payeeName,
+            apply: false,
+          }),
+        });
+        const payeeId = linkResult.payee_id;
+        const linked = linkResult.linked;
+        let applied = 0;
+        if (categoryId) {
+          const upsert = await api(`/api/rules/${payeeId}`, {
+            method: "PUT",
+            body: JSON.stringify({
+              category_id: categoryId,
+              tag_names: tagNames,
+              apply: !!stamp,
+            }),
+          });
+          applied = upsert.applied || 0;
+        }
+        const bits = [`Linked ${linked}`];
+        if (categoryId) bits.push("category saved");
+        if (applied) bits.push(`stamped ${applied}`);
+        toast(bits.join("; "));
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Manual edit failed", true);
+      }
+    }
+
+    function makeChip(tag, chipRow) {
+      const el = document.createElement("span");
+      el.className = "tag-chip";
+      el.dataset.tag = tag;
+      el.innerHTML = `${escapeHtml(tag)} <button type="button" aria-label="Remove">&times;</button>`;
+      el.querySelector("button").onclick = () => el.remove();
+      return el;
+    }
+
+    function closeEditor(row) {
+      const editor = row.querySelector(".rule-editor");
+      editor.hidden = true;
+      editor.innerHTML = "";
+      row.classList.remove("is-editing");
+    }
+
+    function closeConfirm(row) {
+      const box = row.querySelector(".confirm-box");
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    async function saveRow(row, apply) {
+      const editor = row.querySelector(".rule-editor");
+      const categoryId = Number(editor.querySelector(".edit-category").value);
+      const tagNames = [...editor.querySelectorAll(".edit-tags .tag-chip")].map(c => c.dataset.tag);
+      const payeeId = row.dataset.payeeId;
+      try {
+        let result;
+        if (payeeId) {
+          result = await api(`/api/rules/${payeeId}`, {
+            method: "PUT",
+            body: JSON.stringify({ category_id: categoryId, tag_names: tagNames, apply }),
+          });
+        } else {
+          result = await api("/api/rules", {
+            method: "POST",
+            body: JSON.stringify({
+              payee_name: row.dataset.payeeName,
+              category_id: categoryId,
+              tag_names: tagNames,
+              group_key: row.dataset.groupKey || null,
+              apply,
+            }),
+          });
+        }
+        if (apply) {
+          toast(isPayeeView ? `Saved; stamped ${result.applied}` : `Saved; applied to ${result.applied}`);
+        } else {
+          toast(isPayeeView ? "Category saved" : "Mapping saved");
+        }
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Save failed", true);
+      }
+    }
+
+    async function applyRow(row) {
+      const payeeId = row.dataset.payeeId;
+      if (!payeeId) return;
+      try {
+        const result = await api(`/api/rules/${payeeId}/apply`, { method: "POST", body: "{}" });
+        toast(`Applied to ${result.updated}`);
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Apply failed", true);
+      }
+    }
+
+    async function linkCandidates(row) {
+      const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
+      if (!keys.length) {
+        toast("No candidate groups to link", true);
+        return;
+      }
+      const payeeId = row.dataset.payeeId;
+      const apply = row.dataset.hasRule === "1";
+      const body = {
+        group_keys: keys,
+        apply,
+        payee_name: row.dataset.payeeName || null,
+      };
+      try {
+        const url = payeeId
+          ? `/api/rules/${payeeId}/link-candidates`
+          : "/api/rules/link-candidates";
+        const result = await api(url, { method: "POST", body: JSON.stringify(body) });
+        const bits = [`Linked ${result.linked}`];
+        if (result.applied) bits.push(`applied ${result.applied}`);
+        toast(bits.join("; "));
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Link failed", true);
+      }
+    }
+
+    function confirmDelete(row) {
+      const box = row.querySelector(".confirm-box");
+      closeEditor(row);
+      box.innerHTML = `
+        <p>Delete the category mapping for <strong>${escapeHtml(row.dataset.payeeName)}</strong>? Existing categorized transactions stay as they are.</p>
+        <div class="rule-actions">
+          <button type="button" class="btn-secondary btn-cancel-delete">Cancel</button>
+          <button type="button" class="btn-primary btn-confirm-delete">Confirm delete</button>
+        </div>
+      `;
+      box.hidden = false;
+      box.querySelector(".btn-cancel-delete").onclick = () => closeConfirm(row);
+      box.querySelector(".btn-confirm-delete").onclick = async () => {
+        try {
+          await api(`/api/rules/${row.dataset.payeeId}`, { method: "DELETE" });
+          toast("Mapping deleted");
+          window.location.reload();
+        } catch (err) {
+          toast(err.message || "Delete failed", true);
+        }
+      };
+    }
+
+    function updateSelection() {
+      const ids = [...document.querySelectorAll(".row-select:checked")].map(el => Number(el.value));
+      const label = document.getElementById("selection-label");
+      const btn = document.getElementById("apply-selected");
+      if (label) label.textContent = `Selection: ${ids.length}`;
+      if (btn) btn.disabled = ids.length === 0;
+      return ids;
+    }
+
+    let popoverDownloadUrl = "";
+
+    function matchesQuery(row, kind) {
+      const params = new URLSearchParams({ kind });
+      if (row.dataset.payeeId) params.set("payee_id", row.dataset.payeeId);
+      if (row.dataset.payeeName) params.set("payee_name", row.dataset.payeeName);
+      const keys = row.dataset.candidateKeys || "";
+      const groupKey = row.dataset.groupKey || "";
+      if ((kind === "candidates" || kind === "needs") && keys) {
+        params.set("group_keys", keys);
+      } else if (kind === "needs" && !row.dataset.payeeId && groupKey) {
+        params.set("group_keys", groupKey);
+      }
+      const startEl = document.getElementById("filter-start");
+      const endEl = document.getElementById("filter-end");
+      const start = (startEl && startEl.value) || START_DATE;
+      const end = (endEl && endEl.value) || END_DATE;
+      if (start) params.set("start", start);
+      if (end) params.set("end", end);
+      return params.toString();
+    }
+
+    function isoDate(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function applyDatePreset(btn) {
+      const startEl = document.getElementById("filter-start");
+      const endEl = document.getElementById("filter-end");
+      if (!startEl || !endEl) return;
+      const today = new Date();
+      today.setHours(12, 0, 0, 0);
+      let start = new Date(today);
+      let end = new Date(today);
+      const days = btn.dataset.days ? Number(btn.dataset.days) : null;
+      const range = btn.dataset.range || "";
+      if (days) {
+        start.setDate(today.getDate() - (days - 1));
+      } else if (range === "mtd") {
+        start = new Date(today.getFullYear(), today.getMonth(), 1);
+      } else if (range === "last-month") {
+        start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+        end = new Date(today.getFullYear(), today.getMonth(), 0);
+      } else if (range === "since-last-month") {
+        start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+      } else if (range === "qtd") {
+        const q = Math.floor(today.getMonth() / 3) * 3;
+        start = new Date(today.getFullYear(), q, 1);
+      } else if (range === "ytd") {
+        start = new Date(today.getFullYear(), 0, 1);
+      } else if (range === "last-year") {
+        start = new Date(today.getFullYear() - 1, 0, 1);
+        end = new Date(today.getFullYear() - 1, 11, 31);
+      }
+      startEl.value = isoDate(start);
+      endEl.value = isoDate(end);
+      document.getElementById("rules-filters").requestSubmit();
+    }
+
+    document.querySelectorAll(".preset").forEach((btn) => {
+      btn.addEventListener("click", () => applyDatePreset(btn));
+    });
+
+    function downloadMatches(row, kind) {
+      window.location.href = `/api/rules/matches.csv?${matchesQuery(row, kind)}`;
+    }
+
+    async function openMatchesPopover(row, kind) {
+      const pop = document.getElementById("matches-popover");
+      const list = document.getElementById("matches-popover-list");
+      const title = document.getElementById("matches-popover-title");
+      const sub = document.getElementById("matches-popover-sub");
+      try {
+        const data = await api(`/api/rules/matches?${matchesQuery(row, kind)}`);
+        if (data.count > POPOVER_MAX) {
+          downloadMatches(row, kind);
+          toast(`Too many matches (${data.count}) — downloading CSV`);
+          return;
+        }
+        if (kind === "mapped") {
+          title.textContent = `Already maps to — ${data.payee_name}`;
+          sub.textContent = `${data.count} distinct bank text${data.count === 1 ? "" : "s"}`;
+        } else if (kind === "needs") {
+          title.textContent = `Needs transactions — ${data.payee_name}`;
+          sub.textContent = `${data.txn_count || data.count} transaction${(data.txn_count || data.count) === 1 ? "" : "s"} in timeline`;
+        } else {
+          title.textContent = `Suggested matches — ${data.payee_name}`;
+          sub.textContent = `${data.count} distinct bank text${data.count === 1 ? "" : "s"}`;
+        }
+        list.innerHTML = data.items.map((t) => `<li><code>${escapeHtml(t)}</code></li>`).join("");
+        popoverDownloadUrl = `/api/rules/matches.csv?${matchesQuery(row, kind)}`;
+        pop.hidden = false;
+      } catch (err) {
+        toast(err.message || "Could not load matches", true);
+      }
+    }
+
+    function closeMatchesPopover() {
+      const pop = document.getElementById("matches-popover");
+      pop.hidden = true;
+      popoverDownloadUrl = "";
+    }
+
+    async function ignoreRow(row) {
+      const name = row.dataset.payeeName;
+      if (!name) return;
+      try {
+        await api("/api/rules/ignored", {
+          method: "POST",
+          body: JSON.stringify({ payee_name: name }),
+        });
+        toast(`Ignored recommendations for ${name}`);
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Ignore failed", true);
+      }
+    }
+
+    async function unignoreName(name) {
+      try {
+        await api(`/api/rules/ignored?payee_name=${encodeURIComponent(name)}`, {
+          method: "DELETE",
+        });
+        toast(`Restored ${name}`);
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Restore failed", true);
+      }
+    }
+
+    document.getElementById("matches-popover-close")?.addEventListener("click", closeMatchesPopover);
+    document.getElementById("matches-popover")?.addEventListener("click", (e) => {
+      if (e.target.id === "matches-popover") closeMatchesPopover();
+    });
+    document.getElementById("matches-popover-download")?.addEventListener("click", () => {
+      if (popoverDownloadUrl) window.location.href = popoverDownloadUrl;
+    });
+
+    function openIgnoredPopover() {
+      document.getElementById("ignored-popover").hidden = false;
+    }
+    function closeIgnoredPopover() {
+      document.getElementById("ignored-popover").hidden = true;
+    }
+    document.getElementById("open-ignored-popover")?.addEventListener("click", openIgnoredPopover);
+    document.getElementById("ignored-popover-close")?.addEventListener("click", closeIgnoredPopover);
+    document.getElementById("ignored-popover")?.addEventListener("click", (e) => {
+      if (e.target.id === "ignored-popover") closeIgnoredPopover();
+    });
+    document.getElementById("ignored-list")?.addEventListener("click", (e) => {
+      const btn = e.target.closest(".btn-unignore");
+      if (!btn) return;
+      unignoreName(btn.dataset.name);
+    });
+
+    document.getElementById("rule-list")?.addEventListener("click", (e) => {
+      const row = e.target.closest(".rule-row");
+      if (!row) return;
+      if (e.target.closest(".btn-manual-edit")) {
+        closeConfirm(row);
+        if (row.classList.contains("is-editing") && row.querySelector(".edit-payee-name")) closeEditor(row);
+        else renderManualEditor(row);
+      } else if (e.target.closest(".btn-edit")) {
+        closeConfirm(row);
+        if (row.classList.contains("is-editing") && !row.querySelector(".edit-payee-name")) closeEditor(row);
+        else renderEditor(row);
+      } else if (e.target.closest(".btn-link-candidates")) {
+        linkCandidates(row);
+      } else if (e.target.closest(".btn-ignore")) {
+        ignoreRow(row);
+      } else if (e.target.closest(".btn-view-matches")) {
+        openMatchesPopover(row, e.target.closest(".btn-view-matches").dataset.kind || "candidates");
+      } else if (e.target.closest(".btn-download-matches")) {
+        downloadMatches(row, e.target.closest(".btn-download-matches").dataset.kind || "candidates");
+      } else if (e.target.closest(".btn-apply")) {
+        applyRow(row);
+      } else if (e.target.closest(".btn-delete")) {
+        confirmDelete(row);
+      }
+    });
+
+    document.getElementById("rule-list")?.addEventListener("change", (e) => {
+      if (e.target.classList.contains("row-select")) updateSelection();
+    });
+
+    document.getElementById("apply-selected")?.addEventListener("click", async () => {
+      const payee_ids = updateSelection();
+      if (!payee_ids.length) return;
+      try {
+        const result = await api("/api/rules/apply-selected", {
+          method: "POST",
+          body: JSON.stringify({ payee_ids }),
+        });
+        toast(`Applied to ${result.updated}`);
+        window.location.reload();
+      } catch (err) {
+        toast(err.message || "Apply failed", true);
+      }
+    });
+
+    document.querySelectorAll(".pager-size-input").forEach((input) => {
+      input.addEventListener("change", () => {
+        const form = document.getElementById("rules-filters");
+        const hidden = form.querySelector('input[name="page_size"]');
+        hidden.value = input.value;
+        form.submit();
+      });
+    });
+
+    // Datalist for tag suggestions
+    const dl = document.createElement("datalist");
+    dl.id = "tag-suggestions";
+    ALL_TAGS.forEach((t) => {
+      const opt = document.createElement("option");
+      opt.value = t;
+      dl.appendChild(opt);
+    });
+    document.body.appendChild(dl);
+    const payeeDl = document.createElement("datalist");
+    payeeDl.id = "payee-suggestions";
+    document.body.appendChild(payeeDl);
+    updateSelection();
+  </script>
+</body>
+</html>

@@ -520,6 +520,72 @@ body {
   cursor: not-allowed;
 }
 
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  font-size: 0.8rem;
+  color: #4b5563;
+}
+
+.pager-top {
+  margin: 0.65rem 0 0.55rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #e4e9f0;
+}
+
+.pager-bottom {
+  margin-top: 0.75rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid #e4e9f0;
+}
+
+.pager-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: 0.35rem;
+  font-size: 0.78rem;
+  color: #6b7280;
+}
+
+.pager-size-input {
+  width: 4.25rem;
+  border: 1px solid #d8dde6;
+  border-radius: 4px;
+  padding: 0.18rem 0.35rem;
+  font: inherit;
+  font-size: 0.78rem;
+  color: #111827;
+  background: #fff;
+}
+
+.pager-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pager-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pager-link.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.pager-page {
+  min-width: 5.5rem;
+  text-align: center;
+  color: #6b7280;
+}
+
 /* Action bar */
 .action-bar {
   margin: 0 0 0.85rem;
@@ -537,7 +603,9 @@ body {
   gap: 0.5rem 1rem;
   font-size: 0.75rem;
   color: #6b7280;
-  margin-bottom: 0.35rem;
+  margin-top: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid #e4e9f0;
 }
 
 .clipboard-actions {
@@ -558,7 +626,7 @@ body {
 
 .action-zones {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
+  grid-template-columns: 1fr 1.4fr;
   gap: 0.65rem;
 }
 
@@ -603,6 +671,25 @@ body {
 .freq-chip:hover {
   border-color: var(--theme-accent);
   color: var(--theme-accent);
+}
+
+.freq-tag-chip {
+  background: #f3f4f6;
+  border-style: dashed;
+}
+
+.similar-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  color: #374151;
 }
 
 .action-row .single-select {

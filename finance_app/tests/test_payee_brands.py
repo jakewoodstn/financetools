@@ -42,3 +42,9 @@ def test_mcdonalds_aliases():
 def test_fingerprint_tokens_stable_for_brands():
     assert fingerprint_tokens("WM SUPERCENTER #1234")[0:2] == ["WM", "SUPERCENTER"]
     assert match_brand("CHECKCARD WM SUPERCENTER #1234") == "Walmart"
+
+
+def test_samsclub_collapsed_token():
+    # Banks often emit SAMSCLUB with no space; still map to Sam's Club.
+    assert match_brand("SAMSCLUB #6249 08/10 PURCHASE FRANKLIN TN") == "Sam's Club"
+    assert match_brand("SAMS CLUB #6249 FRANKLIN TN") == "Sam's Club"

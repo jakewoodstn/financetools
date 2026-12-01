@@ -375,6 +375,9 @@ def promote_raw_transactions(
             if bank_id is None:
                 continue
             result.promoted += 1
+            from app.services.classification_rules import auto_classify_transaction
+
+            auto_classify_transaction(db, bank_id)
         elif linked_existing:
             result.linked_existing += 1
 
@@ -512,6 +515,9 @@ def promote_review_raw_as_new(db: Session, raw_id: int) -> int:
     bank_id = _insert_bank_transaction(db, values)
     if bank_id is None:
         raise ValueError("Failed to insert bank transaction")
+    from app.services.classification_rules import auto_classify_transaction
+
+    auto_classify_transaction(db, bank_id)
     _link_raw_to_bank(db, raw_id, bank_id)
     db.flush()
     db.execute(delete(RawTransaction).where(RawTransaction.id == raw_id))

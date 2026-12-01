@@ -196,7 +196,7 @@ def apply_payee_name(
     if not txns:
         return 0
 
-    payee = _get_or_create_payee(db, name)
+    payee = get_or_create_payee(db, name)
     for txn in txns:
         txn.description = name
         txn.payee_id = payee.id
@@ -210,7 +210,7 @@ def apply_payee_name(
     return len(txns)
 
 
-def _get_or_create_payee(db: Session, canonical_name: str) -> Payee:
+def get_or_create_payee(db: Session, canonical_name: str) -> Payee:
     existing = db.scalar(
         select(Payee).where(func.lower(Payee.canonical_name) == canonical_name.lower())
     )

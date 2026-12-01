@@ -182,6 +182,7 @@
         </label>
         <button type="button" class="btn-link" id="clear-keywords">Clear keywords</button>
 
+        <input type="hidden" name="page_size" id="search-page-size" value="{{ page_size }}">
         <button type="submit" class="btn-primary search-submit">Search</button>
       </form>
     </aside>
@@ -213,16 +214,22 @@
       </div>
 
       <div id="action-bar" class="action-bar">
-        <div class="action-bar-meta">
-          <span id="selected-count">0 selected</span>
-          <div class="clipboard-actions">
-            <button type="button" class="btn-secondary" id="btn-copy" disabled>Copy</button>
-            <button type="button" class="btn-secondary" id="btn-paste-payee" disabled title="No payee copied">Paste payee</button>
-            <button type="button" class="btn-secondary" id="btn-paste-category" disabled title="No category copied">Paste category</button>
-            <span class="clipboard-hint" id="clipboard-hint" hidden></span>
-          </div>
-        </div>
         <div class="action-zones">
+          <div class="action-zone payee-zone">
+            <span class="action-zone-label">Payee</span>
+            <div class="action-row">
+              <button type="button" class="btn-secondary" id="btn-suggest" disabled>Suggest</button>
+              <div class="payee-ac-wrap">
+                <input type="text" id="bulk-payee" placeholder="Clean payee name" autocomplete="off" disabled>
+                <div id="payee-ac-menu" class="payee-ac-menu" hidden></div>
+              </div>
+              <button type="button" class="btn-secondary" id="btn-payee-save" disabled>Save</button>
+            </div>
+            <div class="suggest-result" id="suggest-result" hidden>
+              <span id="suggest-text"></span>
+              <button type="button" class="btn-link" id="btn-apply">Apply</button>
+            </div>
+          </div>
           <div class="action-zone categorize-zone">
             <span class="action-zone-label">Categorize</span>
             <div class="freq-chips" id="freq-chips">
@@ -232,10 +239,22 @@
                 class="freq-chip"
                 data-category-id="{{ cat.category_id }}"
                 data-category-name="{{ cat.category_name }}"
-                title="{{ cat.category_name }}"
+                title="Assign {{ cat.category_name }}"
               >{{ cat.category_name }}</button>
               {% else %}
               <span class="hint">No frequent categories yet</span>
+              {% endfor %}
+            </div>
+            <div class="freq-chips" id="freq-tag-chips">
+              {% for t in frequent_tags %}
+              <button
+                type="button"
+                class="freq-chip freq-tag-chip"
+                data-tag="{{ t.tag }}"
+                title="Tag {{ t.tag }}"
+              >{{ t.tag }}</button>
+              {% else %}
+              <span class="hint">No frequent tags yet</span>
               {% endfor %}
             </div>
             <div class="action-row">
@@ -268,27 +287,37 @@
                 </div>
               </details>
               <input type="hidden" id="assign-category" value="">
+              <button type="button" class="btn-secondary" id="btn-suggest-classify" disabled title="Needs a linked payee with a learned rule">Suggest cat/tags</button>
               <button type="button" class="btn-secondary" id="btn-assign" disabled>Assign</button>
+              <button type="button" class="btn-secondary" id="btn-assign-approve" disabled>Assign &amp; Approve</button>
               <button type="button" class="btn-approve" id="btn-approve" disabled>Approve</button>
             </div>
-          </div>
-          <div class="action-zone payee-zone">
-            <span class="action-zone-label">Payee</span>
-            <div class="action-row">
-              <button type="button" class="btn-secondary" id="btn-suggest" disabled>Suggest</button>
-              <div class="payee-ac-wrap">
-                <input type="text" id="bulk-payee" placeholder="Clean payee name" autocomplete="off" disabled>
-                <div id="payee-ac-menu" class="payee-ac-menu" hidden></div>
-              </div>
-              <button type="button" class="btn-secondary" id="btn-payee-save" disabled>Save</button>
+            <div class="suggest-result" id="classify-suggest-result" hidden>
+              <span id="classify-suggest-text"></span>
+              <button type="button" class="btn-link" id="btn-apply-classify">Apply</button>
             </div>
-            <div class="suggest-result" id="suggest-result" hidden>
-              <span id="suggest-text"></span>
-              <button type="button" class="btn-link" id="btn-apply">Apply</button>
+            <div class="similar-banner" id="similar-banner" hidden>
+              <span id="similar-text"></span>
+              <button type="button" class="btn-link" id="btn-apply-similar">Apply to similar</button>
+              <button type="button" class="btn-link" id="btn-dismiss-similar">Dismiss</button>
             </div>
           </div>
         </div>
+        <div class="action-bar-meta">
+          <span id="selected-count">0 selected</span>
+          <div class="clipboard-actions">
+            <button type="button" class="btn-secondary" id="btn-copy" disabled>Copy</button>
+            <button type="button" class="btn-secondary" id="btn-paste-payee" disabled title="No payee copied">Paste payee</button>
+            <button type="button" class="btn-secondary" id="btn-paste-category" disabled title="No category copied">Paste category</button>
+            <button type="button" class="btn-secondary" id="btn-paste-tags" disabled title="No tags copied">Paste tags</button>
+            <span class="clipboard-hint" id="clipboard-hint" hidden></span>
+          </div>
+        </div>
       </div>
+
+      {% with pager_position="top" %}
+      {% include "_transcat_pager.html" %}
+      {% endwith %}
 
       <table id="txn-table">
         <thead>
@@ -359,6 +388,10 @@
           {% endfor %}
         </tbody>
       </table>
+
+      {% with pager_position="bottom" %}
+      {% include "_transcat_pager.html" %}
+      {% endwith %}
     </section>
 
     <aside class="lookup-rail" id="lookup-rail" aria-label="Lookup">
@@ -504,6 +537,51 @@
     const form = document.getElementById("search-form");
     const startInput = document.getElementById("filter-start");
     const endInput = document.getElementById("filter-end");
+    const PAGE_SIZE_MIN = {{ page_size_min }};
+    const PAGE_SIZE_MAX = {{ page_size_max }};
+    const CURRENT_PAGE_SIZE = {{ page_size }};
+
+    function clampPageSize(raw) {
+      const n = Number.parseInt(String(raw), 10);
+      if (!Number.isFinite(n)) return CURRENT_PAGE_SIZE;
+      return Math.max(PAGE_SIZE_MIN, Math.min(PAGE_SIZE_MAX, n));
+    }
+
+    function applyPageSize(raw) {
+      const next = clampPageSize(raw);
+      if (next === CURRENT_PAGE_SIZE) {
+        document.querySelectorAll(".pager-size-input").forEach((el) => {
+          el.value = String(CURRENT_PAGE_SIZE);
+        });
+        return;
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.set("page_size", String(next));
+      url.searchParams.set("page", "1");
+      // Preserve current filters from the search form when URL is bare.
+      if (form && !url.searchParams.has("start") && startInput?.value) {
+        const data = new FormData(form);
+        data.set("page_size", String(next));
+        data.set("page", "1");
+        const params = new URLSearchParams();
+        for (const [key, value] of data.entries()) {
+          if (value !== "") params.append(key, value);
+        }
+        window.location.href = `/transcat?${params.toString()}`;
+        return;
+      }
+      window.location.href = url.toString();
+    }
+
+    document.querySelectorAll(".pager-size-input").forEach((input) => {
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          applyPageSize(input.value);
+        }
+      });
+      input.addEventListener("change", () => applyPageSize(input.value));
+    });
 
     document.querySelectorAll(".account-check").forEach((box) => {
       box.addEventListener("change", () => {
@@ -748,7 +826,7 @@
         selectedCountEl.textContent = `${n} selected`;
       }
       const enable = n > 0;
-      ["btn-assign", "btn-approve", "btn-suggest", "btn-payee-save", "btn-copy"].forEach((id) => {
+      ["btn-assign", "btn-assign-approve", "btn-approve", "btn-suggest", "btn-suggest-classify", "btn-payee-save", "btn-copy"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.disabled = !enable;
       });
@@ -766,16 +844,21 @@
       if (suggestResult && n === 0) {
         suggestResult.hidden = true;
       }
+      const classifySuggest = document.getElementById("classify-suggest-result");
+      if (classifySuggest && n === 0) {
+        classifySuggest.hidden = true;
+      }
       refreshLookupContext();
     }
 
-    // In-app clipboard for copy/paste payee + category (not OS clipboard)
-    const txnClipboard = { payee: "", categoryId: "", categoryName: "" };
+    // In-app clipboard for copy/paste payee + category + tags (not OS clipboard)
+    const txnClipboard = { payee: "", categoryId: "", categoryName: "", tags: [] };
 
     function updateClipboardButtons() {
       const n = selectedRows().length;
       const pastePayee = document.getElementById("btn-paste-payee");
       const pasteCat = document.getElementById("btn-paste-category");
+      const pasteTags = document.getElementById("btn-paste-tags");
       if (pastePayee) {
         const ok = n > 0 && Boolean(txnClipboard.payee);
         pastePayee.disabled = !ok;
@@ -788,6 +871,13 @@
           ? `Paste “${txnClipboard.categoryName}”`
           : "No category copied";
       }
+      if (pasteTags) {
+        const ok = n > 0 && txnClipboard.tags.length > 0;
+        pasteTags.disabled = !ok;
+        pasteTags.title = txnClipboard.tags.length
+          ? `Paste tags: ${txnClipboard.tags.join(", ")}`
+          : "No tags copied";
+      }
     }
 
     function setClipboardHint() {
@@ -796,6 +886,7 @@
       const parts = [];
       if (txnClipboard.payee) parts.push(txnClipboard.payee);
       if (txnClipboard.categoryName) parts.push(txnClipboard.categoryName);
+      if (txnClipboard.tags.length) parts.push(txnClipboard.tags.join(", "));
       if (!parts.length) {
         hint.hidden = true;
         hint.textContent = "";
@@ -803,6 +894,38 @@
       }
       hint.textContent = `Copied: ${parts.join(" · ")}`;
       hint.hidden = false;
+    }
+
+    let similarSourceId = null;
+
+    function hideSimilarBanner() {
+      similarSourceId = null;
+      const banner = document.getElementById("similar-banner");
+      if (banner) banner.hidden = true;
+    }
+
+    async function refreshSimilarBanner(sourceId) {
+      const banner = document.getElementById("similar-banner");
+      const text = document.getElementById("similar-text");
+      if (!banner || !text || !sourceId) {
+        hideSimilarBanner();
+        return;
+      }
+      try {
+        const result = await postJson("/api/transactions/similar-count", {
+          transaction_id: Number(sourceId),
+        });
+        if (!result.count) {
+          hideSimilarBanner();
+          return;
+        }
+        similarSourceId = Number(sourceId);
+        text.textContent = `${result.count} similar need the same category/tags.`;
+        banner.hidden = false;
+      } catch (err) {
+        console.error(err);
+        hideSimilarBanner();
+      }
     }
 
     function applyCategoryToSelectedRows(categoryId, categoryName) {
@@ -858,13 +981,40 @@
       hideSuggestResult();
     });
 
-    document.getElementById("freq-chips")?.addEventListener("click", (ev) => {
+    document.getElementById("freq-chips")?.addEventListener("click", async (ev) => {
       const chip = ev.target.closest(".freq-chip");
       if (!chip) return;
-      setAssignCategoryPicker(
-        chip.dataset.categoryId,
-        chip.dataset.categoryName || chip.title || chip.textContent.trim()
-      );
+      const categoryId = chip.dataset.categoryId;
+      const categoryName = chip.dataset.categoryName || chip.title || chip.textContent.trim();
+      setAssignCategoryPicker(categoryId, categoryName);
+      if (!selectedIds().length || !categoryId) return;
+      try {
+        const result = await assignCategoryToSelected(categoryId);
+        if (!result) return;
+        applyCategoryToSelectedRows(
+          result.category_id,
+          result.category_name || categoryName
+        );
+        await refreshSimilarBanner(selectedIds()[0]);
+      } catch (err) {
+        console.error(err);
+        alert("Assign failed");
+      }
+    });
+
+    document.getElementById("freq-tag-chips")?.addEventListener("click", async (ev) => {
+      const chip = ev.target.closest(".freq-tag-chip");
+      if (!chip) return;
+      const name = (chip.dataset.tag || "").trim();
+      const ids = selectedIds();
+      if (!ids.length || !name) return;
+      try {
+        await attachTagToRows(ids, name);
+        applyTagToRows(ids, name);
+      } catch (err) {
+        console.error(err);
+        alert("Tag failed");
+      }
     });
 
     document.getElementById("btn-copy")?.addEventListener("click", () => {
@@ -876,6 +1026,7 @@
       if (!txnClipboard.categoryId) {
         txnClipboard.categoryName = "";
       }
+      txnClipboard.tags = parseRowTags(row);
       setClipboardHint();
       updateClipboardButtons();
     });
@@ -890,6 +1041,7 @@
           canonical_name: name,
         });
         applyPayeeToSelectedRows(name);
+        hideClassifySuggest();
       } catch (err) {
         console.error(err);
         alert("Paste payee failed");
@@ -906,9 +1058,25 @@
           result.category_id,
           result.category_name || txnClipboard.categoryName
         );
+        await refreshSimilarBanner(selectedIds()[0]);
       } catch (err) {
         console.error(err);
         alert("Paste category failed");
+      }
+    });
+
+    document.getElementById("btn-paste-tags")?.addEventListener("click", async () => {
+      const ids = selectedIds();
+      const tags = txnClipboard.tags || [];
+      if (!ids.length || !tags.length) return;
+      try {
+        for (const name of tags) {
+          await attachTagToRows(ids, name);
+          applyTagToRows(ids, name);
+        }
+      } catch (err) {
+        console.error(err);
+        alert("Paste tags failed");
       }
     });
 
@@ -923,10 +1091,71 @@
         const result = await assignCategoryToSelected(categoryId);
         if (!result) return;
         applyCategoryToSelectedRows(result.category_id, result.category_name);
+        await refreshSimilarBanner(selectedIds()[0]);
       } catch (err) {
         console.error(err);
         alert("Assign failed");
       }
+    });
+
+    document.getElementById("btn-assign-approve")?.addEventListener("click", async () => {
+      const ids = selectedIds();
+      if (!ids.length) return;
+      const select = document.getElementById("assign-category");
+      const categoryId = select?.value || null;
+      const rows = selectedRows();
+      const tagNames = [];
+      rows.forEach((row) => {
+        parseRowTags(row).forEach((t) => {
+          if (!tagNames.some((x) => x.toLowerCase() === t.toLowerCase())) tagNames.push(t);
+        });
+      });
+      if (!categoryId && !rows.some((r) => r.dataset.categoryId)) {
+        alert("Pick a category first (or assign one on the rows)");
+        return;
+      }
+      const sourceId = ids[0];
+      try {
+        await postJson("/api/transactions/assign-and-approve", {
+          transaction_ids: ids,
+          category_id: categoryId ? Number(categoryId) : (rows[0].dataset.categoryId ? Number(rows[0].dataset.categoryId) : null),
+          tag_names: tagNames,
+        });
+        if (queueMode !== "all") {
+          removeSelectedRowsFromQueue();
+        } else {
+          selectedRows().forEach((row) => row.classList.remove("is-selected"));
+          updateSelectionUi();
+          hideSuggestResult();
+        }
+        await refreshSimilarBanner(sourceId);
+      } catch (err) {
+        console.error(err);
+        alert("Assign & Approve failed");
+      }
+    });
+
+    document.getElementById("btn-apply-similar")?.addEventListener("click", async () => {
+      if (!similarSourceId) return;
+      try {
+        const result = await postJson("/api/transactions/apply-similar", {
+          transaction_id: similarSourceId,
+        });
+        hideSimilarBanner();
+        if (result.updated > 0 && queueMode !== "all") {
+          // Reload so similar rows that left the needs queue disappear cleanly.
+          window.location.reload();
+          return;
+        }
+        alert(result.updated ? `Updated ${result.updated} similar` : "No similar rows");
+      } catch (err) {
+        console.error(err);
+        alert("Apply similar failed");
+      }
+    });
+
+    document.getElementById("btn-dismiss-similar")?.addEventListener("click", () => {
+      hideSimilarBanner();
     });
 
     const queueMode = document.querySelector('input[name="queue"]:checked')?.value || "needs";
@@ -985,6 +1214,7 @@
     document.getElementById("btn-approve")?.addEventListener("click", async () => {
       const ids = selectedIds();
       if (!ids.length) return;
+      const sourceId = ids[0];
       try {
         await postJson("/api/transactions/approve", { transaction_ids: ids });
         if (queueMode !== "all") {
@@ -994,6 +1224,7 @@
           updateSelectionUi();
           hideSuggestResult();
         }
+        await refreshSimilarBanner(sourceId);
       } catch (err) {
         console.error(err);
         alert("Approve failed");
@@ -1105,6 +1336,7 @@
         });
         applyPayeeToSelectedRows(name);
         hideSuggestResult();
+        hideClassifySuggest();
       } catch (err) {
         console.error(err);
         alert("Apply failed");
@@ -1122,9 +1354,85 @@
         });
         applyPayeeToSelectedRows(name);
         hideSuggestResult();
+        hideClassifySuggest();
       } catch (err) {
         console.error(err);
         alert("Save failed");
+      }
+    });
+
+    let pendingClassify = null;
+    const classifySuggestResult = document.getElementById("classify-suggest-result");
+    const classifySuggestText = document.getElementById("classify-suggest-text");
+
+    function hideClassifySuggest() {
+      pendingClassify = null;
+      if (classifySuggestResult) classifySuggestResult.hidden = true;
+      if (classifySuggestText) classifySuggestText.textContent = "";
+    }
+
+    function showClassifySuggest(hit) {
+      pendingClassify = hit;
+      if (!classifySuggestResult || !classifySuggestText) return;
+      const tags = (hit.tag_names || []).join(", ");
+      const tagPart = tags ? ` · tags: ${tags}` : " · no tags";
+      classifySuggestText.textContent = `${hit.category_name}${tagPart} · ${hit.source} rule for ${hit.payee_name}`;
+      classifySuggestResult.hidden = false;
+      setAssignCategoryPicker(hit.category_id, hit.category_name);
+    }
+
+    document.getElementById("btn-suggest-classify")?.addEventListener("click", async () => {
+      const ids = selectedIds();
+      if (!ids.length) return;
+      const btn = document.getElementById("btn-suggest-classify");
+      if (btn) btn.disabled = true;
+      try {
+        const hit = await postJson("/api/transactions/classify/suggest", {
+          transaction_ids: ids,
+        });
+        if (!hit) {
+          pendingClassify = null;
+          if (classifySuggestResult && classifySuggestText) {
+            classifySuggestText.textContent = "No cat/tag rule — assign a payee first, or approve one to learn it";
+            classifySuggestResult.hidden = false;
+          }
+          const applyBtn = document.getElementById("btn-apply-classify");
+          if (applyBtn) applyBtn.hidden = true;
+          return;
+        }
+        showClassifySuggest(hit);
+        const applyBtn = document.getElementById("btn-apply-classify");
+        if (applyBtn) applyBtn.hidden = false;
+      } catch (err) {
+        console.error(err);
+        hideClassifySuggest();
+        alert("Suggest cat/tags failed");
+      } finally {
+        updateSelectionUi();
+      }
+    });
+
+    document.getElementById("btn-apply-classify")?.addEventListener("click", async () => {
+      const ids = selectedIds();
+      if (!ids.length || !pendingClassify) return;
+      try {
+        const result = await postJson("/api/transactions/classify/apply", {
+          transaction_ids: ids,
+          category_id: pendingClassify.category_id,
+          tag_names: pendingClassify.tag_names || [],
+        });
+        applyCategoryToSelectedRows(
+          result.category_id,
+          result.category_name || pendingClassify.category_name
+        );
+        for (const name of result.tag_names || []) {
+          applyTagToRows(ids, name);
+        }
+        hideClassifySuggest();
+        await refreshSimilarBanner(ids[0]);
+      } catch (err) {
+        console.error(err);
+        alert("Apply cat/tags failed");
       }
     });
 
