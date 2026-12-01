@@ -48,3 +48,11 @@ def test_samsclub_collapsed_token():
     # Banks often emit SAMSCLUB with no space; still map to Sam's Club.
     assert match_brand("SAMSCLUB #6249 08/10 PURCHASE FRANKLIN TN") == "Sam's Club"
     assert match_brand("SAMS CLUB #6249 FRANKLIN TN") == "Sam's Club"
+
+
+def test_other_collapsed_multiword_brands():
+    assert match_brand("BARNESNOBLE 17 11/20 PURCHASE Brentwood TN") == "Barnes & Noble"
+    assert match_brand("WHOLEFDS MCW 1 07/24 PURCHASE FRANKLIN TN") == "Whole Foods"
+    assert match_brand("HOBBYLOBBY 04/01 PURCHASE FRANKLIN TN") == "Hobby Lobby"
+    assert match_brand("CONTAINERSTORE.COM 800-733-3532 TX") == "Container Store"
+    assert match_brand("CHECKCARD EINSTEINBROS_MOBILE 303-568-8000 CO") == "Einstein Bros"
