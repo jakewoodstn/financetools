@@ -22,7 +22,7 @@ from app.services.balance_series import (
     record_balance_observation,
 )
 from app.services.csv_import import CsvImportError, CsvTableRegion, parse_csv_rows
-from app.services.calendar_dates import local_today
+from app.services.calendar_dates import instant_to_calendar_date, local_today
 from app.services.account_colors import color_for_account
 from app.services.ingest_staging import StageResult, stage_csv_rows, stage_simplefin_account
 from app.services.promote_staging import (
@@ -105,9 +105,30 @@ class ImportRunResult:
     balance_reconciliation: BalanceReconciliation | None = None
 
 
-def default_date_range() -> tuple[date, date]:
+def default_date_range(
+    db: Session | None = None,
+    account_id: int | None = None,
+) -> tuple[date, date]:
+    """Default SimpleFIN window: day before last account import → today.
+
+    Falls back to a 30-day window when the account (or DB) has no import yet.
+    """
     end = local_today()
-    start = end - timedelta(days=30)
+    last_at: datetime | None = None
+    if db is not None and account_id is not None:
+        last_at = db.scalar(
+            select(func.max(ImportBatch.imported_at)).where(
+                ImportBatch.account_id == account_id
+            )
+        )
+    if last_at is None and db is not None:
+        last_at = db.scalar(select(func.max(ImportBatch.imported_at)))
+    if last_at is not None:
+        start = instant_to_calendar_date(last_at) - timedelta(days=1)
+    else:
+        start = end - timedelta(days=30)
+    if start > end:
+        start = end
     return start, end
 
 

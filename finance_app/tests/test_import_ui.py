@@ -137,3 +137,44 @@ def test_csv_upload_endpoint_does_not_write_fixture_rows():
     assert "CSV imported" in response.text
     mocked.assert_called_once()
     assert b"AMAZON MARKETPLACE" in csv_bytes  # fixture still exists for parse tests
+
+
+def test_default_date_range_day_before_account_last_import():
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import MagicMock
+
+    from app.services import import_control as import_service
+    from app.services.calendar_dates import instant_to_calendar_date, local_today
+
+    last = datetime(2026, 11, 20, 18, 30, tzinfo=timezone.utc)
+    db = MagicMock()
+    db.scalar.return_value = last
+
+    start, end = import_service.default_date_range(db, account_id=1)
+    assert end == local_today()
+    assert start == instant_to_calendar_date(last) - timedelta(days=1)
+
+
+def test_default_date_range_falls_back_to_30_days_without_imports():
+    from datetime import timedelta
+    from unittest.mock import MagicMock
+
+    from app.services import import_control as import_service
+    from app.services.calendar_dates import local_today
+
+    db = MagicMock()
+    db.scalar.return_value = None
+    start, end = import_service.default_date_range(db, account_id=9)
+    assert end == local_today()
+    assert start == end - timedelta(days=30)
+
+
+def test_default_date_range_without_db_uses_30_days():
+    from datetime import timedelta
+
+    from app.services import import_control as import_service
+    from app.services.calendar_dates import local_today
+
+    start, end = import_service.default_date_range()
+    assert end == local_today()
+    assert start == end - timedelta(days=30)

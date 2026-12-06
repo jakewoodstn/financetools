@@ -28,12 +28,14 @@ templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent
 
 
 def _import_page_context(db: Session, account: int | None) -> dict:
-    start_default, end_default = import_service.default_date_range()
     accounts = import_service.list_importable_accounts(db)
     selected_account_id = account
     if selected_account_id is None and accounts:
         selected_account_id = accounts[0].id
     selected_account = next((row for row in accounts if row.id == selected_account_id), None)
+    start_default, end_default = import_service.default_date_range(
+        db, account_id=selected_account_id
+    )
     return {
         "accounts": accounts,
         "selected_account_id": selected_account_id,
