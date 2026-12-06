@@ -1088,11 +1088,11 @@ def list_needs_payee_rows(
             )
         )
 
-    # Most transactions to link first.
+    # Recommendations first; within each group, most txns to link first.
     rows.sort(
         key=lambda r: (
+            0 if (r.recommendation_source or r.is_clean_payee) else 1,
             -r.candidate_count,
-            0 if r.is_clean_payee else 1,
             r.payee_name.lower(),
         )
     )

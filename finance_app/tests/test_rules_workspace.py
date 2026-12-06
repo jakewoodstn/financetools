@@ -294,6 +294,61 @@ def test_rules_api_list_endpoints_smoke():
     assert "items" in manage.json()
 
 
+def test_payees_board_sorts_recommendations_before_orphans():
+    from app.services.payee_normalize import payee_fingerprint
+
+    brand_raw = "PUBLIX #176 08/03 MOBILE PURCHASE FRANKLIN TN"
+    orphan_raw = "WEIRD LOCAL MERCHANT 08/03 PURCHASE FRANKLIN TN"
+    brand_txn = SimpleNamespace(
+        id=1,
+        payee_id=None,
+        description=brand_raw,
+        bank_orig_description=brand_raw,
+        orig_description=None,
+        external_id=101,
+    )
+    orphan_txn = SimpleNamespace(
+        id=2,
+        payee_id=None,
+        description=orphan_raw,
+        bank_orig_description=orphan_raw,
+        orig_description=None,
+        external_id=102,
+    )
+    # Orphan has more txns so count-only sort would put it first.
+    orphan_group = [orphan_txn, SimpleNamespace(**{**orphan_txn.__dict__, "id": 3, "external_id": 103})]
+    db = MagicMock()
+    db.scalars.return_value.all.return_value = []  # no category rules
+    db.execute.return_value.all.return_value = []
+
+    def suggest(db, sample):
+        raw = sample.bank_orig_description or ""
+        if "PUBLIX" in raw:
+            return ("Publix", "brand")
+        return None
+
+    with patch.object(rules, "_suggest_for_unlinked_group", side_effect=suggest):
+        with patch.object(rules, "_payee_by_name", return_value=None):
+            with patch.object(rules, "_ignored_name_keys", return_value=set()):
+                with patch.object(rules, "list_mapped_bank_texts", return_value=[]):
+                    with patch.object(rules, "_alias_names", return_value=()):
+                        with patch.object(
+                            rules,
+                            "collect_unlinked_groups",
+                            return_value={
+                                f"desc:{payee_fingerprint(brand_raw)}": [brand_txn],
+                                f"desc:{payee_fingerprint(orphan_raw)}": orphan_group,
+                            },
+                        ):
+                            page = rules.list_needs_payee_rows(db, min_count=1, page_size=50)
+
+    assert page.total == 2
+    assert page.items[0].payee_name == "Publix"
+    assert page.items[0].recommendation_source == "brand"
+    assert page.items[1].recommendation_source is None
+    assert page.items[1].candidate_count == 2
+
+
 def test_needs_row_folds_brand_candidates():
     """Publix-like bank blobs recommend Publix and expose mapped samples."""
     from app.services.payee_normalize import payee_fingerprint
