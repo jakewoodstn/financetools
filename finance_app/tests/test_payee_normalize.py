@@ -14,6 +14,19 @@ def test_strips_checkcard_dates_and_ids():
     assert payee_fingerprint(raw) == "AMAZON MKTPLACE"
 
 
+def test_checkcard_mmdd_and_card_mask_collapse():
+    # Bare MMDD + unique card-mask tails must not create per-txn fingerprints.
+    a = "CHECKCARD  1125 PUBLIX #160                                 FRANKLIN     TN XXXXX4663XXXXXXXXXX6647"
+    b = "CHECKCARD  0608 PUBLIX #160                                 FRANKLIN     TN XXXXX4663XXXXXXXXXX6720"
+    c = "PUBLIX #160 04/25 PURCHASE FRANKLIN TN"
+    assert payee_fingerprint(a) == payee_fingerprint(b) == "PUBLIX"
+    assert payee_fingerprint(c) == "PUBLIX"
+
+
+def test_mobile_is_noise_token():
+    assert payee_fingerprint("PUBLIX #160 12/04 MOBILE PURCHASE FRANKLIN TN") == "PUBLIX"
+
+
 def test_strips_card_mask_and_digit_runs():
     raw = "POS SHELL OIL ****1234 REF 99887766"
     fp = payee_fingerprint(raw)

@@ -1145,8 +1145,7 @@ def link_candidate_groups(
         payee = get_or_create_payee(db, name)
 
     keys = {k for k in group_keys if k}
-    if not keys:
-        return payee, 0, 0
+    from app.services.payee_brands import match_brand
 
     unlinked = db.scalars(
         select(BankTransaction).where(
@@ -1156,11 +1155,17 @@ def link_candidate_groups(
         )
     ).all()
     linked = 0
+    name_l = name.lower()
     for txn in unlinked:
         label = (bank_text_for_transaction(txn) or txn.description or "").strip()
         if not label:
             continue
-        if _desc_group_key(label) not in keys:
+        # Match explicit candidate fingerprints, or same brand in-window (covers
+        # CHECKCARD mask fragmentation that makes each txn its own key).
+        key_hit = bool(keys) and _desc_group_key(label) in keys
+        brand = match_brand(label)
+        brand_hit = bool(brand) and brand.lower() == name_l
+        if not key_hit and not brand_hit:
             continue
         txn.payee_id = payee.id
         txn.description = name

@@ -27,6 +27,7 @@ _PREFIX_TOKENS = {
     "MC",
     "MASTERCARD",
     "PENDING",
+    "MOBILE",
 }
 
 # Date-like and card-mask patterns removed before tokenization.
@@ -37,7 +38,15 @@ _DATE_RE = re.compile(
     """,
     re.VERBOSE,
 )
-_CARD_MASK_RE = re.compile(r"\*{2,}\d{2,4}|\bX{2,}\d{2,4}\b", re.IGNORECASE)
+# Card masks: ****1234, XXXXX1663, and glued XXXXX1663XXXXXXXXXX1424 runs.
+_CARD_MASK_RE = re.compile(
+    r"\*{2,}\d{0,6}|[X*]{2,}\d*(?:[X*]+\d*)*",
+    re.IGNORECASE,
+)
+# CHECKCARD often embeds bare MMDD (e.g. 0517) before the merchant name.
+_MMDD_TOKEN_RE = re.compile(
+    r"\b(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"
+)
 # Long digit runs: auth / ref / txn ids (keep short nums like store #12 via len).
 _LONG_DIGITS_RE = re.compile(r"\b\d{5,}\b")
 _DIGIT_SEP_RE = re.compile(r"\b\d{3,}[- ]\d{2,}\b")
@@ -84,9 +93,12 @@ def normalize_payee_text(raw: str | None) -> str:
         return ""
     text = _CARD_MASK_RE.sub(" ", text)
     text = _DATE_RE.sub(" ", text)
+    text = _MMDD_TOKEN_RE.sub(" ", text)
     text = _DIGIT_SEP_RE.sub(" ", text)
     text = _LONG_DIGITS_RE.sub(" ", text)
+    # Strip location stubs repeatedly (city+state, then leftover state).
     text = _TRAILING_LOC_RE.sub(" ", text)
+    text = re.sub(r"\s+[A-Z]{2}\s*$", " ", text)
     text = _NON_ALNUM_RE.sub(" ", text)
     text = _SPACE_RE.sub(" ", text).strip()
     return text

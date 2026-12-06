@@ -204,6 +204,36 @@ def test_link_candidate_groups_respects_timeline_dates():
     assert in_range.payee_id == 8
 
 
+def test_link_candidate_groups_brand_sweep_covers_mask_fragments():
+    """Brand Link should catch CHECKCARD mask variants even if keys omit them."""
+    payee = SimpleNamespace(id=8, canonical_name="Publix")
+    raw = (
+        "CHECKCARD  1125 PUBLIX #160                                 "
+        "FRANKLIN     TN XXXXX4663XXXXXXXXXX6647"
+    )
+    txn = SimpleNamespace(
+        payee_id=None,
+        description=raw,
+        bank_orig_description=raw,
+        orig_description=None,
+    )
+    db = MagicMock()
+    db.get.return_value = payee
+    db.scalars.return_value.all.return_value = [txn]
+
+    with patch("app.services.payees._ensure_aliases"):
+        _, linked, _ = rules.link_candidate_groups(
+            db,
+            payee_id=8,
+            payee_name="Publix",
+            group_keys=["desc:OTHER"],  # intentional miss on fingerprint
+            apply=False,
+        )
+    assert linked == 1
+    assert txn.payee_id == 8
+    assert txn.description == "Publix"
+
+
 def test_rules_page_smoke_payees_and_manage():
     empty = rules.PayeeRulePage(
         items=[],
