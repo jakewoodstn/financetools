@@ -166,9 +166,8 @@ def transcat(
 def rules_workspace(
     request: Request,
     db: Session = Depends(get_db),
-    view: str = Query(default="needs"),
+    view: str = Query(default="payees"),
     q: str = Query(default=""),
-    has_rule: str = Query(default="any"),
     min_count: int = Query(default=1, ge=1),
     category: int | None = Query(default=None),
     still_in_needs: str = Query(default="any"),
@@ -178,7 +177,8 @@ def rules_workspace(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=txn_service.PAGE_SIZE),
 ):
-    view_mode = "manage" if view == "manage" else "needs"
+    # "needs" kept as a legacy alias for the Payees board.
+    view_mode = "manage" if view == "manage" else "payees"
     page_size = txn_service.clamp_page_size(page_size)
     categories = txn_service.list_categories(db)
     tags = txn_service.list_tags(db)
@@ -201,7 +201,6 @@ def rules_workspace(
         result = rules_service.list_needs_payee_rows(
             db,
             q=q or None,
-            has_rule=has_rule if has_rule in {"any", "missing", "present"} else "any",
             min_count=min_count,
             start_date=start_date,
             end_date=end_date,
@@ -212,7 +211,6 @@ def rules_workspace(
     page_params = {
         "view": view_mode,
         "q": q,
-        "has_rule": has_rule,
         "min_count": min_count,
         "category": category if category is not None else "",
         "still_in_needs": still_in_needs,
@@ -227,7 +225,6 @@ def rules_workspace(
         context={
             "view_mode": view_mode,
             "q": q,
-            "has_rule": has_rule,
             "min_count": min_count,
             "selected_category_id": category,
             "still_in_needs": still_in_needs,
@@ -253,7 +250,7 @@ def rules_workspace(
             "rules_total": result.rules_total,
             "missing_rule_count": result.missing_rule_count,
             "ignored_recommendations": rules_service.list_ignored_recommendation_names(db)
-            if view_mode == "needs"
+            if view_mode == "payees"
             else [],
             "matches_popover_max": rules_service.MATCHES_POPOVER_MAX,
             "prev_page_href": _page_href(page_params, result.page - 1, path="/rules")

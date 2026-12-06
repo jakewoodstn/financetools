@@ -858,41 +858,26 @@ def list_needs_payee_rows(
     db: Session,
     *,
     q: str | None = None,
-    has_rule: str = "any",  # any | missing | present
+    has_rule: str = "any",  # kept for API compat; ignored (payee board is link-only)
     min_count: int = 1,
     start_date=None,
     end_date=None,
     page: int = 1,
     page_size: int | None = None,
 ) -> PayeeRulePage:
-    """Payee-centric Needs board: only rows with news (new candidates / set-rule).
+    """Payee matching board: unlinked bank text that still needs a clean payee.
 
-    Unlinked Needs groups that suggest an existing/common payee are folded under
-    that payee as candidates. Linked-only payees with a rule and no new candidates
-    are omitted — nothing new to report.
+    Unlinked groups that suggest a known/common payee fold under that name as
+    candidates to link. Category/tag rules are out of scope here — use Cat rules.
     """
     from app.services.payee_normalize import looks_like_clean_payee_name
 
+    del has_rule  # payee board no longer filters on category mappings
     page_size = txn_service.clamp_page_size(page_size)
     page = max(1, page)
     min_count = max(1, int(min_count or 1))
     needle = (q or "").strip().lower()
     ignored = _ignored_name_keys(db)
-
-    linked_rows = db.execute(
-        select(BankTransaction.payee_id, Payee.canonical_name, func.count().label("needs_count"))
-        .join(Payee, Payee.id == BankTransaction.payee_id)
-        .where(
-            BankTransaction.category_status == txn_service.STATUS_NEEDS_CATEGORIZATION,
-            BankTransaction.payee_id.is_not(None),
-            *_needs_date_clauses(start_date, end_date),
-        )
-        .group_by(BankTransaction.payee_id, Payee.canonical_name)
-    ).all()
-    linked_map = {
-        int(payee_id): (name or f"Payee {payee_id}", int(needs_count))
-        for payee_id, name, needs_count in linked_rows
-    }
 
     unlinked_groups = collect_unlinked_groups(
         db, start_date=start_date, end_date=end_date
@@ -913,7 +898,6 @@ def list_needs_payee_rows(
         *,
         payee_id: int | None,
         name: str,
-        linked_needs: int = 0,
         recommendation_source: str | None = None,
     ) -> dict:
         key = _bucket_key(payee_id, name)
@@ -928,14 +912,9 @@ def list_needs_payee_rows(
                 )
             mapped_all = list_mapped_bank_texts(db, int(payee_id)) if payee_id is not None else []
             aliases = _alias_names(db, int(payee_id)) if payee_id is not None else ()
-            # Pull linked Needs in-range when we discover this payee via candidates.
-            linked_from_map = 0
-            if payee_id is not None and payee_id in linked_map:
-                linked_from_map = linked_map[payee_id][1]
             bucket = {
                 "payee_id": payee_id,
                 "payee_name": name,
-                "linked_needs": linked_from_map,
                 "has_rule": present,
                 "category_id": bundle.spending_category_id if bundle else None,
                 "category_name": category_name,
@@ -951,24 +930,12 @@ def list_needs_payee_rows(
                 "is_clean_payee": looks_like_clean_payee_name(name),
             }
             buckets[key] = bucket
-        if linked_needs and bucket["linked_needs"] == 0:
-            bucket["linked_needs"] = linked_needs
         if recommendation_source and not bucket["recommendation_source"]:
             bucket["recommendation_source"] = recommendation_source
         if name and looks_like_clean_payee_name(name):
             bucket["payee_name"] = name
             bucket["is_clean_payee"] = True
         return bucket
-
-    # Linked Needs with no rule yet = news (set a rule), even without candidates.
-    for payee_id, (name, needs_count) in linked_map.items():
-        if payee_id in rule_payee_ids:
-            continue
-        _ensure_bucket(
-            payee_id=payee_id,
-            name=name,
-            linked_needs=needs_count,
-        )
 
     orphan_groups: list[tuple[str, list[BankTransaction]]] = []
     for key, group in unlinked_groups.items():
@@ -997,30 +964,21 @@ def list_needs_payee_rows(
 
     rows: list[PayeeRuleListRow] = []
     for bucket in buckets.values():
-        total_needs = int(bucket["linked_needs"]) + int(bucket["candidate_count"])
-        if total_needs < min_count:
-            continue
-        # News only: new candidates to link, or missing a rule on linked Needs.
-        has_news = int(bucket["candidate_count"]) > 0 or not bool(bucket["has_rule"])
-        if not has_news:
+        to_link = int(bucket["candidate_count"])
+        if to_link < min_count:
             continue
         name = bucket["payee_name"]
         if needle and needle not in name.lower() and not any(
             needle in s.lower() for s in bucket["candidate_samples"]
         ) and not any(needle in s.lower() for s in bucket["mapped_samples"]):
             continue
-        present = bool(bucket["has_rule"])
-        if has_rule == "missing" and present:
-            continue
-        if has_rule == "present" and not present:
-            continue
         payee_id = bucket["payee_id"]
         rows.append(
             PayeeRuleListRow(
                 payee_id=payee_id,
                 payee_name=name,
-                needs_count=total_needs,
-                has_rule=present,
+                needs_count=to_link,
+                has_rule=bool(bucket["has_rule"]),
                 category_id=bucket["category_id"],
                 category_name=bucket["category_name"],
                 tag_names=tuple(bucket["tag_names"]),
@@ -1030,7 +988,7 @@ def list_needs_payee_rows(
                 mapped_samples=tuple(bucket["mapped_samples"]),
                 mapped_count=int(bucket["mapped_count"]),
                 candidate_samples=tuple(bucket["candidate_samples"][:SAMPLE_PREVIEW_LIMIT]),
-                candidate_count=int(bucket["candidate_count"]),
+                candidate_count=to_link,
                 candidate_distinct_count=len(bucket["candidate_samples"]),
                 candidate_group_keys=tuple(bucket["candidate_group_keys"]),
                 recommendation_source=bucket["recommendation_source"],
@@ -1039,20 +997,18 @@ def list_needs_payee_rows(
         )
 
     for key, group in orphan_groups:
-        needs_count = len(group)
-        if needs_count < min_count:
+        to_link = len(group)
+        if to_link < min_count:
             continue
         all_samples = _distinct_sample_labels(group, limit=10_000)
         name = all_samples[0] if all_samples else "Unknown"
         if needle and needle not in name.lower():
             continue
-        if has_rule == "present":
-            continue
         rows.append(
             PayeeRuleListRow(
                 payee_id=None,
                 payee_name=name,
-                needs_count=needs_count,
+                needs_count=to_link,
                 has_rule=False,
                 category_id=None,
                 category_name=None,
@@ -1063,7 +1019,7 @@ def list_needs_payee_rows(
                 mapped_samples=(),
                 mapped_count=0,
                 candidate_samples=tuple(all_samples[:SAMPLE_PREVIEW_LIMIT]),
-                candidate_count=needs_count,
+                candidate_count=to_link,
                 candidate_distinct_count=len(all_samples),
                 candidate_group_keys=(key,),
                 recommendation_source=None,
@@ -1071,18 +1027,17 @@ def list_needs_payee_rows(
             )
         )
 
-    # Most transactions affected first.
+    # Most transactions to link first.
     rows.sort(
         key=lambda r: (
-            -r.needs_count,
             -r.candidate_count,
             0 if r.is_clean_payee else 1,
             r.payee_name.lower(),
         )
     )
     total = len(rows)
-    needs_rows_covered = sum(r.needs_count for r in rows)
-    missing_rule_count = sum(1 for r in rows if not r.has_rule)
+    needs_rows_covered = sum(r.candidate_count for r in rows)
+    missing_rule_count = sum(1 for r in rows if not r.recommendation_source and not r.is_clean_payee)
     total_pages = max(1, (total + page_size - 1) // page_size) if total else 1
     if page > total_pages:
         page = total_pages

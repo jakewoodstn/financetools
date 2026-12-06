@@ -412,9 +412,8 @@ def _rule_page_out(page: rules_service.PayeeRulePage) -> RuleListOut:
 @router.get("/rules/payees", response_model=RuleListOut)
 def list_rule_payees(
     db: Session = Depends(get_db),
-    view: str = Query(default="needs"),
+    view: str = Query(default="payees"),
     q: str = Query(default=""),
-    has_rule: str = Query(default="any"),
     min_count: int = Query(default=1, ge=1),
     category_id: int | None = Query(default=None),
     still_in_needs: str = Query(default="any"),
@@ -438,7 +437,6 @@ def list_rule_payees(
         result = rules_service.list_needs_payee_rows(
             db,
             q=q or None,
-            has_rule=has_rule if has_rule in {"any", "missing", "present"} else "any",
             min_count=min_count,
             start_date=start,
             end_date=end,

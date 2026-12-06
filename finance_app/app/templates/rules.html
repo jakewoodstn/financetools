@@ -16,7 +16,7 @@
       {% if view_mode == "manage" %}
       Browse, edit, or delete saved category + tag mappings per payee
       {% else %}
-      Match messy bank text to clean payees, then stamp category + tags onto Needs
+      Match messy bank text to clean payees — category and tags live on Cat rules
       {% endif %}
     </p>
   </header>
@@ -27,7 +27,7 @@
         <input type="hidden" name="view" value="{{ view_mode }}">
         <input type="hidden" name="page_size" value="{{ page_size }}">
 
-        {% if view_mode == "needs" %}
+        {% if view_mode == "payees" %}
         <h2>Timeline</h2>
         <label>
           Start
@@ -48,23 +48,16 @@
           <button type="button" class="btn-secondary preset" data-days="365">1y</button>
           <button type="button" class="btn-secondary preset" data-days="1825">5y</button>
         </div>
-
-        <h2>Has category</h2>
-        <div class="filter-section">
-          <label class="radio-row"><input type="radio" name="has_rule" value="any" {% if has_rule == "any" %}checked{% endif %}> Any</label>
-          <label class="radio-row"><input type="radio" name="has_rule" value="missing" {% if has_rule == "missing" %}checked{% endif %}> Missing</label>
-          <label class="radio-row"><input type="radio" name="has_rule" value="present" {% if has_rule == "present" %}checked{% endif %}> Present</label>
-        </div>
         <label>
-          Min needs count
+          Min to link
           <input type="number" name="min_count" value="{{ min_count }}" min="1" step="1">
         </label>
         {% else %}
-        <h2>Still in Needs</h2>
+        <h2>Uncategorized</h2>
         <div class="filter-section">
           <label class="radio-row"><input type="radio" name="still_in_needs" value="any" {% if still_in_needs == "any" %}checked{% endif %}> Any</label>
-          <label class="radio-row"><input type="radio" name="still_in_needs" value="yes" {% if still_in_needs == "yes" %}checked{% endif %}> Has open Needs</label>
-          <label class="radio-row"><input type="radio" name="still_in_needs" value="no" {% if still_in_needs == "no" %}checked{% endif %}> No open Needs</label>
+          <label class="radio-row"><input type="radio" name="still_in_needs" value="yes" {% if still_in_needs == "yes" %}checked{% endif %}> Has uncategorized</label>
+          <label class="radio-row"><input type="radio" name="still_in_needs" value="no" {% if still_in_needs == "no" %}checked{% endif %}> Fully categorized</label>
         </div>
         <label>
           Category
@@ -81,7 +74,7 @@
           Sort
           <select name="sort">
             <option value="name" {% if sort == "name" %}selected{% endif %}>Name</option>
-            <option value="needs" {% if sort == "needs" %}selected{% endif %}>Most needs</option>
+            <option value="needs" {% if sort == "needs" %}selected{% endif %}>Most uncategorized</option>
           </select>
         </label>
         {% endif %}
@@ -92,7 +85,7 @@
         </label>
         <button type="submit" class="btn-primary">Update list</button>
 
-        {% if view_mode == "needs" %}
+        {% if view_mode == "payees" %}
         <div class="ignored-panel">
           <button type="button" class="btn-link" id="open-ignored-popover">
             Ignored recs ({{ ignored_recommendations | length }})
@@ -103,24 +96,14 @@
     </aside>
 
     <section class="panel">
-      <div class="view-toggle">
-        {% if view_mode == "needs" %}
-        <span class="btn-primary">Payee matching</span>
-        <a class="btn-secondary" href="/rules?view=manage">Category rules</a>
-        {% else %}
-        <a class="btn-secondary" href="/rules?view=needs&amp;start={{ start_date }}&amp;end={{ end_date }}">Payee matching</a>
-        <span class="btn-primary">Category rules</span>
-        {% endif %}
-      </div>
-
       <div class="stats-row">
-        {% if view_mode == "needs" %}
-        <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Needs rows covered</span></div>
-        <div class="stat"><strong>{{ missing_rule_count }}</strong><span>Missing category</span></div>
-        <div class="stat"><strong>{{ rules_total }}</strong><span>Payees with category</span></div>
+        {% if view_mode == "payees" %}
+        <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Unlinked txns to link</span></div>
+        <div class="stat"><strong>{{ total_count }}</strong><span>Payee groups</span></div>
+        <div class="stat"><strong>{{ missing_rule_count }}</strong><span>No suggestion yet</span></div>
         {% else %}
         <div class="stat"><strong>{{ rules_total }}</strong><span>Saved category mappings</span></div>
-        <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Open Needs on listed payees</span></div>
+        <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Uncategorized on listed payees</span></div>
         {% endif %}
       </div>
 
@@ -140,55 +123,38 @@
           data-candidate-count="{{ row.candidate_count }}"
         >
           <div class="rule-row-main">
-            {% if view_mode == "needs" and row.has_rule and row.payee_id is not none %}
-            <div class="select-col">
-              <input type="checkbox" class="row-select" value="{{ row.payee_id }}">
-            </div>
-            {% endif %}
             <div class="rule-meta">
               <div class="rule-title">
                 <span>{{ row.payee_name }}</span>
-                {% if view_mode == "needs" %}
-                <span class="pill{% if row.has_rule %} is-on{% endif %}">{{ "Has category" if row.has_rule else "No category" }}</span>
+                {% if view_mode == "payees" %}
                 {% if row.recommendation_source %}
                 <span class="pill is-on">Suggested via {{ row.recommendation_source }}</span>
                 {% endif %}
-                {% endif %}
-                <span class="pill">{{ row.needs_count }} needs</span>
-                {% if row.candidate_count and view_mode == "needs" %}
                 <span class="pill">{{ row.candidate_count }} to link</span>
-                {% endif %}
-                {% if row.created_at and view_mode == "manage" %}
+                {% else %}
+                <span class="pill">{{ row.needs_count }} uncategorized</span>
+                {% if row.created_at %}
                 <span class="pill">Saved {{ row.created_at }}</span>
+                {% endif %}
                 {% endif %}
               </div>
               <p class="rule-detail">
-                {% if row.has_rule %}
-                  {{ row.category_name or ("Category " ~ row.category_id) }}{% if row.tag_names %} · {{ row.tag_names | join(", ") }}{% endif %}
-                {% elif view_mode == "needs" and row.recommendation_source %}
-                  Recommended clean payee — link messy bank text, then stamp category/tags
-                {% elif view_mode == "needs" %}
-                  No clean-payee suggestion yet — name it or set category + tags manually
+                {% if view_mode == "manage" %}
+                  {% if row.has_rule %}
+                    {{ row.category_name or ("Category " ~ row.category_id) }}{% if row.tag_names %} · {{ row.tag_names | join(", ") }}{% endif %}
+                  {% else %}
+                    Set category + tags, then save or apply
+                  {% endif %}
+                {% elif row.recommendation_source %}
+                  Recommended clean payee — link the bank text below
+                {% elif row.is_clean_payee %}
+                  Clean payee — link matching bank text
                 {% else %}
-                  Set category + tags, then save or apply
+                  No clean-payee suggestion yet — name it, then link
                 {% endif %}
               </p>
 
-              {% if view_mode == "needs" and row.needs_count %}
-              <div class="sample-block" data-match-kind="needs" data-match-count="{{ row.needs_count }}">
-                <div class="sample-label-row">
-                  <div class="sample-label">Needs transactions ({{ row.needs_count }})</div>
-                  <div class="sample-actions">
-                    {% if row.needs_count <= matches_popover_max %}
-                    <button type="button" class="btn-link btn-view-matches" data-kind="needs">View all</button>
-                    {% endif %}
-                    <button type="button" class="btn-link btn-download-matches" data-kind="needs">Download CSV</button>
-                  </div>
-                </div>
-              </div>
-              {% endif %}
-
-              {% if view_mode == "needs" and row.mapped_count %}
+              {% if view_mode == "payees" and row.mapped_count %}
               <div class="sample-block" data-match-kind="mapped" data-match-count="{{ row.mapped_count }}">
                 <div class="sample-label-row">
                   <div class="sample-label">Already maps to ({{ row.mapped_count }})</div>
@@ -207,12 +173,12 @@
               </div>
               {% endif %}
 
-              {% if view_mode == "needs" and row.candidate_count %}
+              {% if view_mode == "payees" and row.candidate_count %}
               <div class="sample-block" data-match-kind="candidates" data-match-count="{{ row.candidate_distinct_count }}">
                 <div class="sample-label-row">
                   <div class="sample-label">
                     {% if row.is_clean_payee or row.recommendation_source %}
-                    Suggested Needs matches ({{ row.candidate_distinct_count }} distinct / {{ row.candidate_count }} txns)
+                    Bank text to link ({{ row.candidate_distinct_count }} distinct / {{ row.candidate_count }} txns)
                     {% else %}
                     Distinct bank text ({{ row.candidate_distinct_count }})
                     {% endif %}
@@ -233,24 +199,18 @@
               {% endif %}
             </div>
             <div class="rule-actions">
-              {% if view_mode == "needs" and row.candidate_count and (row.is_clean_payee or row.recommendation_source or row.payee_id is not none) %}
-              <button type="button" class="btn-primary btn-link-candidates">
-                Link {{ row.candidate_count }}{% if row.has_rule %} &amp; stamp{% endif %}
-              </button>
+              {% if view_mode == "payees" %}
+              {% if row.candidate_count and (row.is_clean_payee or row.recommendation_source or row.payee_id is not none) %}
+              <button type="button" class="btn-primary btn-link-candidates">Link {{ row.candidate_count }}</button>
               {% endif %}
-              {% if view_mode == "needs" and (row.recommendation_source or row.is_clean_payee) %}
+              {% if row.recommendation_source or row.is_clean_payee %}
               <button type="button" class="btn-secondary btn-ignore">Ignore rec</button>
               {% endif %}
-              {% if view_mode == "needs" %}
               <button type="button" class="btn-secondary btn-manual-edit">Manual edit</button>
-              <button type="button" class="btn-secondary btn-edit">{{ "Edit category" if row.has_rule else "Set category" }}</button>
-              {% if row.has_rule and row.payee_id is not none and row.needs_count > 0 %}
-              <button type="button" class="btn-secondary btn-apply">Stamp onto Needs</button>
-              {% endif %}
               {% else %}
               <button type="button" class="btn-secondary btn-edit">{{ "Edit" if row.has_rule else "Set mapping" }}</button>
               {% if row.has_rule and row.payee_id is not none and row.needs_count > 0 %}
-              <button type="button" class="btn-secondary btn-apply">Apply to Needs</button>
+              <button type="button" class="btn-secondary btn-apply">Apply to uncategorized</button>
               {% endif %}
               {% if row.payee_id is not none %}
               <button type="button" class="btn-secondary btn-delete">Delete</button>
@@ -264,15 +224,10 @@
         {% endfor %}
       </div>
       {% else %}
-      <p class="empty">{% if view_mode == "needs" %}No news in this timeline — try widening dates or clearing filters.{% else %}No rows match these filters.{% endif %}</p>
+      <p class="empty">{% if view_mode == "payees" %}No unlinked bank text in this timeline — try widening dates or clearing filters.{% else %}No rows match these filters.{% endif %}</p>
       {% endif %}
 
-      {% if view_mode == "needs" %}
-      <div class="footer-bar">
-        <span id="selection-label">Selection: 0</span>
-        <button type="button" class="btn-primary" id="apply-selected" disabled>Apply selected</button>
-      </div>
-      {% else %}
+      {% if view_mode == "manage" %}
       <div class="footer-bar">
         <span class="rule-detail">Delete removes the rule only — past stamps stay until you re-categorize.</span>
       </div>
@@ -305,7 +260,7 @@
         <strong id="ignored-popover-title">Ignored recommendations</strong>
         <button type="button" class="btn-link" id="ignored-popover-close">Close</button>
       </div>
-      <p class="rule-detail">These clean payees won’t be suggested on Needs. Restore to bring them back.</p>
+      <p class="rule-detail">These clean payees won’t be suggested on Payees. Restore to bring them back.</p>
       {% if ignored_recommendations %}
       <ul class="ignored-list" id="ignored-list">
         {% for name in ignored_recommendations %}
@@ -396,8 +351,8 @@
         </div>
         <div class="rule-actions">
           <button type="button" class="btn-secondary btn-cancel-edit">Cancel</button>
-          <button type="button" class="btn-secondary btn-save">${isPayeeView ? "Save category" : "Save mapping"}</button>
-          <button type="button" class="btn-primary btn-save-apply">${isPayeeView ? "Save &amp; stamp" : "Save &amp; apply"}</button>
+          <button type="button" class="btn-secondary btn-save">Save mapping</button>
+          <button type="button" class="btn-primary btn-save-apply">Save &amp; apply</button>
         </div>
       `;
       const chipRow = editor.querySelector(".edit-tags");
@@ -412,40 +367,24 @@
 
     function renderManualEditor(row) {
       const editor = row.querySelector(".rule-editor");
-      const categoryId = row.dataset.categoryId || "";
-      const tags = parseTags(row.dataset.tags);
       const suggested = row.dataset.payeeName || "";
       const hasCandidates = Number(row.dataset.candidateCount || 0) > 0;
       editor.innerHTML = `
         <p class="rule-detail">
-          Manually set the clean payee name${hasCandidates ? ", then link the Needs bank text below" : ""}.
+          Set the clean payee name${hasCandidates ? ", then link the bank text below" : ""}.
         </p>
         <div class="rule-editor-grid">
           <label>Clean payee name
             <input type="text" class="edit-payee-name" value="${escapeHtml(suggested)}" list="payee-suggestions" autocomplete="off" placeholder="e.g. Publix">
           </label>
-          <label>Category (optional)
-            <select class="edit-category">
-              <option value="">— none —</option>
-              ${categoryOptionsHtml(categoryId)}
-            </select>
-          </label>
         </div>
-        <label>Tags
-          <div class="tag-chip-row edit-tags"></div>
-          <input type="text" class="edit-tag-input" list="tag-suggestions" placeholder="Add tag, Enter">
-        </label>
         <div class="rule-actions">
           <button type="button" class="btn-secondary btn-cancel-edit">Cancel</button>
-          <button type="button" class="btn-secondary btn-manual-link"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Save &amp; link" : "Nothing to link"}</button>
-          <button type="button" class="btn-primary btn-manual-stamp"${hasCandidates ? "" : " disabled"}>Save, link &amp; stamp</button>
+          <button type="button" class="btn-primary btn-manual-link"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Save &amp; link" : "Nothing to link"}</button>
         </div>
       `;
-      const chipRow = editor.querySelector(".edit-tags");
-      tags.forEach(t => chipRow.appendChild(makeChip(t, chipRow)));
       editor.hidden = false;
       row.classList.add("is-editing");
-      bindTagInput(editor);
 
       const nameInput = editor.querySelector(".edit-payee-name");
       let suggestTimer = null;
@@ -469,27 +408,19 @@
       });
 
       editor.querySelector(".btn-cancel-edit").onclick = () => closeEditor(row);
-      editor.querySelector(".btn-manual-link").onclick = () => saveManualEdit(row, false);
-      editor.querySelector(".btn-manual-stamp").onclick = () => saveManualEdit(row, true);
+      editor.querySelector(".btn-manual-link").onclick = () => saveManualEdit(row);
     }
 
-    async function saveManualEdit(row, stamp) {
+    async function saveManualEdit(row) {
       const editor = row.querySelector(".rule-editor");
       const payeeName = (editor.querySelector(".edit-payee-name")?.value || "").trim();
       if (!payeeName) {
         toast("Enter a clean payee name", true);
         return;
       }
-      const categoryRaw = editor.querySelector(".edit-category")?.value || "";
-      const categoryId = categoryRaw ? Number(categoryRaw) : null;
-      const tagNames = [...editor.querySelectorAll(".edit-tags .tag-chip")].map(c => c.dataset.tag);
       const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
       if (!keys.length) {
-        toast("No Needs groups to link for this row", true);
-        return;
-      }
-      if (stamp && !categoryId) {
-        toast("Pick a category to stamp, or use Save & link", true);
+        toast("No bank-text groups to link for this row", true);
         return;
       }
       try {
@@ -501,24 +432,7 @@
             apply: false,
           }),
         });
-        const payeeId = linkResult.payee_id;
-        const linked = linkResult.linked;
-        let applied = 0;
-        if (categoryId) {
-          const upsert = await api(`/api/rules/${payeeId}`, {
-            method: "PUT",
-            body: JSON.stringify({
-              category_id: categoryId,
-              tag_names: tagNames,
-              apply: !!stamp,
-            }),
-          });
-          applied = upsert.applied || 0;
-        }
-        const bits = [`Linked ${linked}`];
-        if (categoryId) bits.push("category saved");
-        if (applied) bits.push(`stamped ${applied}`);
-        toast(bits.join("; "));
+        toast(`Linked ${linkResult.linked}`);
         window.location.reload();
       } catch (err) {
         toast(err.message || "Manual edit failed", true);
@@ -579,11 +493,7 @@
             }),
           });
         }
-        if (apply) {
-          toast(isPayeeView ? `Saved; stamped ${result.applied}` : `Saved; applied to ${result.applied}`);
-        } else {
-          toast(isPayeeView ? "Category saved" : "Mapping saved");
-        }
+        toast(apply ? `Saved; applied to ${result.applied}` : "Mapping saved");
         window.location.reload();
       } catch (err) {
         toast(err.message || "Save failed", true);
@@ -609,10 +519,9 @@
         return;
       }
       const payeeId = row.dataset.payeeId;
-      const apply = row.dataset.hasRule === "1";
       const body = {
         group_keys: keys,
-        apply,
+        apply: false,
         payee_name: row.dataset.payeeName || null,
       };
       try {
@@ -620,9 +529,7 @@
           ? `/api/rules/${payeeId}/link-candidates`
           : "/api/rules/link-candidates";
         const result = await api(url, { method: "POST", body: JSON.stringify(body) });
-        const bits = [`Linked ${result.linked}`];
-        if (result.applied) bits.push(`applied ${result.applied}`);
-        toast(bits.join("; "));
+        toast(`Linked ${result.linked}`);
         window.location.reload();
       } catch (err) {
         toast(err.message || "Link failed", true);
@@ -652,15 +559,6 @@
       };
     }
 
-    function updateSelection() {
-      const ids = [...document.querySelectorAll(".row-select:checked")].map(el => Number(el.value));
-      const label = document.getElementById("selection-label");
-      const btn = document.getElementById("apply-selected");
-      if (label) label.textContent = `Selection: ${ids.length}`;
-      if (btn) btn.disabled = ids.length === 0;
-      return ids;
-    }
-
     let popoverDownloadUrl = "";
 
     function matchesQuery(row, kind) {
@@ -668,11 +566,8 @@
       if (row.dataset.payeeId) params.set("payee_id", row.dataset.payeeId);
       if (row.dataset.payeeName) params.set("payee_name", row.dataset.payeeName);
       const keys = row.dataset.candidateKeys || "";
-      const groupKey = row.dataset.groupKey || "";
-      if ((kind === "candidates" || kind === "needs") && keys) {
+      if (kind === "candidates" && keys) {
         params.set("group_keys", keys);
-      } else if (kind === "needs" && !row.dataset.payeeId && groupKey) {
-        params.set("group_keys", groupKey);
       }
       const startEl = document.getElementById("filter-start");
       const endEl = document.getElementById("filter-end");
@@ -746,11 +641,8 @@
         if (kind === "mapped") {
           title.textContent = `Already maps to — ${data.payee_name}`;
           sub.textContent = `${data.count} distinct bank text${data.count === 1 ? "" : "s"}`;
-        } else if (kind === "needs") {
-          title.textContent = `Needs transactions — ${data.payee_name}`;
-          sub.textContent = `${data.txn_count || data.count} transaction${(data.txn_count || data.count) === 1 ? "" : "s"} in timeline`;
         } else {
-          title.textContent = `Suggested matches — ${data.payee_name}`;
+          title.textContent = `Bank text to link — ${data.payee_name}`;
           sub.textContent = `${data.count} distinct bank text${data.count === 1 ? "" : "s"}`;
         }
         list.innerHTML = data.items.map((t) => `<li><code>${escapeHtml(t)}</code></li>`).join("");
@@ -845,25 +737,6 @@
       }
     });
 
-    document.getElementById("rule-list")?.addEventListener("change", (e) => {
-      if (e.target.classList.contains("row-select")) updateSelection();
-    });
-
-    document.getElementById("apply-selected")?.addEventListener("click", async () => {
-      const payee_ids = updateSelection();
-      if (!payee_ids.length) return;
-      try {
-        const result = await api("/api/rules/apply-selected", {
-          method: "POST",
-          body: JSON.stringify({ payee_ids }),
-        });
-        toast(`Applied to ${result.updated}`);
-        window.location.reload();
-      } catch (err) {
-        toast(err.message || "Apply failed", true);
-      }
-    });
-
     document.querySelectorAll(".pager-size-input").forEach((input) => {
       input.addEventListener("change", () => {
         const form = document.getElementById("rules-filters");
@@ -873,7 +746,6 @@
       });
     });
 
-    // Datalist for tag suggestions
     const dl = document.createElement("datalist");
     dl.id = "tag-suggestions";
     ALL_TAGS.forEach((t) => {
@@ -885,7 +757,6 @@
     const payeeDl = document.createElement("datalist");
     payeeDl.id = "payee-suggestions";
     document.body.appendChild(payeeDl);
-    updateSelection();
   </script>
 </body>
 </html>

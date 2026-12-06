@@ -144,7 +144,7 @@ def test_link_candidate_groups_links_matching_keys():
     apply.assert_called_once()
 
 
-def test_rules_page_smoke_needs_and_manage():
+def test_rules_page_smoke_payees_and_manage():
     empty = rules.PayeeRulePage(
         items=[],
         total=0,
@@ -158,19 +158,23 @@ def test_rules_page_smoke_needs_and_manage():
     client = TestClient(app)
     with patch.object(rules, "list_needs_payee_rows", return_value=empty):
         with patch.object(rules, "list_all_rules", return_value=empty):
-            # Patch the service used by the page router import path.
             with patch("app.routers.pages.rules_service.list_needs_payee_rows", return_value=empty):
                 with patch("app.routers.pages.rules_service.list_all_rules", return_value=empty):
                     with patch("app.routers.pages.txn_service.list_categories", return_value=[]):
                         with patch("app.routers.pages.txn_service.list_tags", return_value=[]):
-                            needs = client.get("/rules?view=needs")
+                            payees = client.get("/rules?view=payees")
+                            legacy = client.get("/rules?view=needs")
                             manage = client.get("/rules?view=manage")
-    assert needs.status_code == 200
-    assert "Payee matching" in needs.text
-    assert "Payees" in needs.text
+    assert payees.status_code == 200
+    assert "Match messy bank text" in payees.text
+    assert "Payees" in payees.text
+    assert "Set category" not in payees.text
+    assert legacy.status_code == 200
+    assert "Match messy bank text" in legacy.text
     assert manage.status_code == 200
     assert "Category rules" in manage.text
     assert "Delete removes the rule only" in manage.text
+    assert "Apply to uncategorized" in manage.text or "Saved category mappings" in manage.text
 
 
 def test_rules_api_list_endpoints_smoke():
@@ -187,10 +191,10 @@ def test_rules_api_list_endpoints_smoke():
     client = TestClient(app)
     with patch("app.routers.api.rules_service.list_needs_payee_rows", return_value=empty):
         with patch("app.routers.api.rules_service.list_all_rules", return_value=empty):
-            needs = client.get("/api/rules/payees?view=needs&page_size=5")
+            payees = client.get("/api/rules/payees?view=payees&page_size=5")
             manage = client.get("/api/rules/payees?view=manage&page_size=5")
-    assert needs.status_code == 200
-    body = needs.json()
+    assert payees.status_code == 200
+    body = payees.json()
     assert "items" in body
     assert "total" in body
     assert manage.status_code == 200
