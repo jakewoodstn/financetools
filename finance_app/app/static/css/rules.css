@@ -307,16 +307,17 @@ body {
   table-layout: fixed;
   font-size: 0.8rem;
   color: #334155;
-  border: 1px solid #d8dde6;
+  border: 1px solid #94a3b8;
   border-radius: 6px;
   overflow: hidden;
+  background: #fff;
 }
 
 .matches-table th,
 .matches-table td {
-  padding: 0.4rem 0.55rem;
-  border-bottom: 1px solid #e4e8ef;
-  border-right: 1px solid #eef1f5;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid #cbd5e1;
+  border-right: 1px solid #cbd5e1;
   vertical-align: top;
   text-align: left;
 }
@@ -330,26 +331,28 @@ body {
   border-bottom: none;
 }
 
-.matches-table tbody tr:nth-child(even) {
-  background: #f5f7fa;
+/* Paint cells (not only tr) so zebra shows reliably across browsers. */
+.matches-table tbody tr:nth-child(odd) td {
+  background: #ffffff;
 }
 
-.matches-table tbody tr:nth-child(odd) {
-  background: #fff;
+.matches-table tbody tr:nth-child(even) td {
+  background: #dbe4f0;
 }
 
-.matches-table tbody tr:hover {
-  background: #eef3fb;
+.matches-table tbody tr:hover td {
+  background: #c7d7ef;
 }
 
 .matches-table thead th {
   position: sticky;
   top: 0;
-  background: #e8edf4;
+  background: #1f3b63;
   font-weight: 600;
-  color: #0f172a;
+  color: #fff;
   z-index: 1;
-  border-bottom: 1px solid #c9d2de;
+  border-bottom: 1px solid #1f3b63;
+  border-right-color: #355988;
 }
 
 .matches-col-date {
