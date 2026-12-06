@@ -302,27 +302,54 @@ body {
 
 .matches-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
   font-size: 0.8rem;
   color: #334155;
+  border: 1px solid #d8dde6;
+  border-radius: 6px;
+  overflow: hidden;
 }
 
 .matches-table th,
 .matches-table td {
-  padding: 0.35rem 0.5rem;
+  padding: 0.4rem 0.55rem;
   border-bottom: 1px solid #e4e8ef;
+  border-right: 1px solid #eef1f5;
   vertical-align: top;
   text-align: left;
+}
+
+.matches-table th:last-child,
+.matches-table td:last-child {
+  border-right: none;
+}
+
+.matches-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.matches-table tbody tr:nth-child(even) {
+  background: #f5f7fa;
+}
+
+.matches-table tbody tr:nth-child(odd) {
+  background: #fff;
+}
+
+.matches-table tbody tr:hover {
+  background: #eef3fb;
 }
 
 .matches-table thead th {
   position: sticky;
   top: 0;
-  background: #fff;
+  background: #e8edf4;
   font-weight: 600;
   color: #0f172a;
   z-index: 1;
+  border-bottom: 1px solid #c9d2de;
 }
 
 .matches-col-date {
