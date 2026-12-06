@@ -169,9 +169,7 @@
                 <div class="sample-label-row">
                   <div class="sample-label">Already maps to ({{ row.mapped_count }})</div>
                   <div class="sample-actions">
-                    {% if row.mapped_count <= matches_popover_max %}
-                    <button type="button" class="btn-link btn-view-matches" data-kind="mapped">View all</button>
-                    {% endif %}
+                    <button type="button" class="btn-link btn-view-matches" data-kind="mapped">View</button>
                     <button type="button" class="btn-link btn-download-matches" data-kind="mapped">Download CSV</button>
                   </div>
                 </div>
@@ -194,9 +192,7 @@
                     {% endif %}
                   </div>
                   <div class="sample-actions">
-                    {% if row.candidate_distinct_count <= matches_popover_max %}
-                    <button type="button" class="btn-link btn-view-matches" data-kind="candidates">View all</button>
-                    {% endif %}
+                    <button type="button" class="btn-link btn-view-matches" data-kind="candidates">View</button>
                     <button type="button" class="btn-link btn-download-matches" data-kind="candidates">Download CSV</button>
                   </div>
                 </div>
@@ -205,6 +201,18 @@
                   <li><code>{{ sample }}</code></li>
                   {% endfor %}
                 </ul>
+              </div>
+              {% endif %}
+
+              {% if view_mode == "manage" and row.needs_count and row.payee_id is not none %}
+              <div class="sample-block" data-match-kind="needs" data-match-count="{{ row.needs_count }}">
+                <div class="sample-label-row">
+                  <div class="sample-label">Uncategorized ({{ row.needs_count }})</div>
+                  <div class="sample-actions">
+                    <button type="button" class="btn-link btn-view-matches" data-kind="needs">View</button>
+                    <button type="button" class="btn-link btn-download-matches" data-kind="needs">Download CSV</button>
+                  </div>
+                </div>
               </div>
               {% endif %}
             </div>
@@ -257,7 +265,18 @@
         <button type="button" class="btn-link" id="matches-popover-close">Close</button>
       </div>
       <p class="rule-detail" id="matches-popover-sub"></p>
-      <ul class="sample-list" id="matches-popover-list"></ul>
+      <div class="matches-table-wrap">
+        <table class="matches-table" id="matches-popover-table">
+          <thead>
+            <tr>
+              <th class="matches-col-date">Date</th>
+              <th class="matches-col-amount">Amount</th>
+              <th class="matches-col-text">Bank text</th>
+            </tr>
+          </thead>
+          <tbody id="matches-popover-list"></tbody>
+        </table>
+      </div>
       <div class="rule-actions">
         <button type="button" class="btn-secondary" id="matches-popover-download">Download CSV</button>
       </div>
@@ -656,19 +675,28 @@
       const sub = document.getElementById("matches-popover-sub");
       try {
         const data = await api(`/api/rules/matches?${matchesQuery(row, kind)}`);
-        if (data.count > POPOVER_MAX) {
-          downloadMatches(row, kind);
-          toast(`Too many matches (${data.count}) — downloading CSV`);
-          return;
-        }
+        const total = data.txn_count || data.count || 0;
+        const shown = data.shown || (data.rows || []).length;
         if (kind === "mapped") {
-          title.textContent = `Already maps to — ${data.payee_name}`;
-          sub.textContent = `${data.count} distinct bank text${data.count === 1 ? "" : "s"}`;
+          title.textContent = `Already mapped — ${data.payee_name}`;
+        } else if (kind === "needs") {
+          title.textContent = `Uncategorized — ${data.payee_name}`;
         } else {
-          title.textContent = `Bank text to link — ${data.payee_name}`;
-          sub.textContent = `${data.count} distinct bank text${data.count === 1 ? "" : "s"}`;
+          title.textContent = `To link — ${data.payee_name}`;
         }
-        list.innerHTML = data.items.map((t) => `<li><code>${escapeHtml(t)}</code></li>`).join("");
+        if (total > shown) {
+          sub.textContent = `Showing first ${shown} of ${total} — download CSV for the rest`;
+        } else {
+          sub.textContent = `${total} transaction${total === 1 ? "" : "s"}`;
+        }
+        const rows = data.rows || [];
+        list.innerHTML = rows.map((r) => `
+          <tr>
+            <td class="matches-col-date">${escapeHtml(r.date || "")}</td>
+            <td class="matches-col-amount">${escapeHtml(r.amount || "")}</td>
+            <td class="matches-col-text"><code>${escapeHtml(r.bank_text || "")}</code></td>
+          </tr>
+        `).join("");
         popoverDownloadUrl = `/api/rules/matches.csv?${matchesQuery(row, kind)}`;
         pop.hidden = false;
       } catch (err) {

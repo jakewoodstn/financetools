@@ -449,9 +449,20 @@ def list_frequent_tags(
 # --- Rules workspace (Needs payees + Manage rules) ---
 
 RULES_PAGE_SIZE = txn_service.PAGE_SIZE
-MATCHES_POPOVER_MAX = 45
+MATCHES_POPOVER_MAX = 50
 IGNORED_PAYEE_RECS_KEY = "rules_ignored_payee_recommendations"
 SAMPLE_PREVIEW_LIMIT = 5
+
+
+@dataclass(frozen=True)
+class MatchLine:
+    date: str = ""
+    amount: str = ""
+    bank_text: str = ""
+
+    def as_pipe_line(self) -> str:
+        parts = [p for p in (self.date, self.amount, self.bank_text) if p]
+        return " | ".join(parts) if parts else self.bank_text
 
 
 @dataclass(frozen=True)
@@ -658,7 +669,31 @@ def collect_unlinked_groups(
     return groups
 
 
-def list_needs_txn_lines(
+def _match_line_from_txn(txn: BankTransaction) -> MatchLine:
+    day = txn.accounting_date or txn.transaction_date
+    day_s = day.isoformat() if day else ""
+    amount = txn.amount
+    amount_s = f"{amount:,.2f}" if amount is not None else ""
+    text = (bank_text_for_transaction(txn) or txn.description or "").strip()
+    if not text:
+        text = f"txn {txn.external_id}"
+    return MatchLine(date=day_s, amount=amount_s, bank_text=text)
+
+
+def _sort_txns_newest_first(txns: list[BankTransaction]) -> list[BankTransaction]:
+    return sorted(
+        txns,
+        key=lambda t: (
+            getattr(t, "accounting_date", None)
+            or getattr(t, "transaction_date", None)
+            or "",
+            getattr(t, "external_id", 0) or 0,
+        ),
+        reverse=True,
+    )
+
+
+def list_needs_txn_match_lines(
     db: Session,
     *,
     payee_id: int | None = None,
@@ -666,8 +701,8 @@ def list_needs_txn_lines(
     start_date=None,
     end_date=None,
     limit: int | None = None,
-) -> tuple[list[str], int]:
-    """Readable Needs transaction lines for a payee and/or description group(s)."""
+) -> tuple[list[MatchLine], int]:
+    """Transaction rows (date/amount/text) for Needs / candidate groups."""
     by_id: dict[int, BankTransaction] = {}
     if payee_id is not None:
         for txn in db.scalars(
@@ -690,30 +725,56 @@ def list_needs_txn_lines(
     if not by_id:
         return [], 0
 
-    txns = sorted(
-        by_id.values(),
-        key=lambda t: (
-            getattr(t, "accounting_date", None)
-            or getattr(t, "transaction_date", None)
-            or "",
-            getattr(t, "external_id", 0) or 0,
-        ),
-        reverse=True,
-    )
+    txns = _sort_txns_newest_first(list(by_id.values()))
     total = len(txns)
     if limit is not None:
         txns = txns[: max(0, int(limit))]
+    return [_match_line_from_txn(txn) for txn in txns], total
 
-    lines: list[str] = []
-    for txn in txns:
-        day = txn.accounting_date or txn.transaction_date
-        day_s = day.isoformat() if day else ""
-        amount = txn.amount
-        amount_s = f"{amount:,.2f}" if amount is not None else ""
-        text = (bank_text_for_transaction(txn) or txn.description or "").strip()
-        parts = [p for p in (day_s, amount_s, text) if p]
-        lines.append(" | ".join(parts) if parts else f"txn {txn.external_id}")
-    return lines, total
+
+def list_needs_txn_lines(
+    db: Session,
+    *,
+    payee_id: int | None = None,
+    group_keys: list[str] | None = None,
+    start_date=None,
+    end_date=None,
+    limit: int | None = None,
+) -> tuple[list[str], int]:
+    """Readable Needs transaction lines for a payee and/or description group(s)."""
+    rows, total = list_needs_txn_match_lines(
+        db,
+        payee_id=payee_id,
+        group_keys=group_keys,
+        start_date=start_date,
+        end_date=end_date,
+        limit=limit,
+    )
+    return [row.as_pipe_line() for row in rows], total
+
+
+def list_mapped_txn_match_lines(
+    db: Session,
+    payee_id: int,
+    *,
+    start_date=None,
+    end_date=None,
+    limit: int | None = None,
+) -> tuple[list[MatchLine], int]:
+    """Transactions already linked to this payee (date/amount/text)."""
+    txns = list(
+        db.scalars(
+            select(BankTransaction).where(
+                BankTransaction.payee_id == payee_id,
+                *_needs_date_clauses(start_date, end_date),
+            )
+        ).all()
+    )
+    txns = _sort_txns_newest_first(txns)
+    total = len(txns)
+    if limit is not None:
+        txns = txns[: max(0, int(limit))]
+    return [_match_line_from_txn(txn) for txn in txns], total
 
 
 def list_texts_for_group_keys(

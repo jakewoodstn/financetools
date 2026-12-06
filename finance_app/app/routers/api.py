@@ -22,6 +22,7 @@ from app.schemas.rules import (
     IgnoredListOut,
     LinkCandidatesRequest,
     LinkCandidatesResult,
+    MatchRowOut,
     MatchesOut,
     RuleListOut,
     RuleRowOut,
@@ -589,6 +590,34 @@ def delete_payee_rule(
     return ApplyRuleResult(updated=1)
 
 
+def _matches_out_from_lines(
+    *,
+    kind: str,
+    payee_id: int | None,
+    payee_name: str,
+    lines: list,
+    txn_count: int,
+    group_keys: list[str] | None = None,
+) -> MatchesOut:
+    rows = [
+        MatchRowOut(date=line.date, amount=line.amount, bank_text=line.bank_text)
+        for line in lines
+    ]
+    items = [line.as_pipe_line() for line in lines]
+    return MatchesOut(
+        kind=kind,
+        payee_id=payee_id,
+        payee_name=payee_name,
+        count=txn_count,
+        txn_count=txn_count,
+        shown=len(rows),
+        popover_max=rules_service.MATCHES_POPOVER_MAX,
+        items=items,
+        rows=rows,
+        group_keys=list(group_keys or []),
+    )
+
+
 def _resolve_matches(
     db: Session,
     *,
@@ -598,6 +627,7 @@ def _resolve_matches(
     group_keys: list[str] | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    limit: int | None = None,
 ) -> MatchesOut:
     name = (payee_name or "").strip()
     if payee_id is not None and not name:
@@ -613,53 +643,62 @@ def _resolve_matches(
     if kind == "mapped":
         if payee_id is None:
             raise HTTPException(status_code=400, detail="payee_id required for mapped matches")
-        items = rules_service.list_mapped_bank_texts(db, payee_id)
-        return MatchesOut(
+        lines, txn_count = rules_service.list_mapped_txn_match_lines(
+            db,
+            payee_id,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+        )
+        return _matches_out_from_lines(
             kind="mapped",
             payee_id=payee_id,
             payee_name=name or f"Payee {payee_id}",
-            count=len(items),
-            txn_count=len(items),
-            popover_max=rules_service.MATCHES_POPOVER_MAX,
-            items=items,
-            group_keys=[],
+            lines=lines,
+            txn_count=txn_count,
         )
 
     if kind == "needs":
-        items, txn_count = rules_service.list_needs_txn_lines(
+        lines, txn_count = rules_service.list_needs_txn_match_lines(
             db,
             payee_id=payee_id,
             group_keys=group_keys,
             start_date=start_date,
             end_date=end_date,
+            limit=limit,
         )
-        return MatchesOut(
+        return _matches_out_from_lines(
             kind="needs",
             payee_id=payee_id,
             payee_name=name or "Needs",
-            count=len(items),
+            lines=lines,
             txn_count=txn_count,
-            popover_max=rules_service.MATCHES_POPOVER_MAX,
-            items=items,
             group_keys=list(group_keys or []),
         )
 
-    items, keys, txn_count = rules_service.list_candidate_matches_for_payee(
+    # candidates → transaction lines for the row's group keys (or suggested name)
+    keys = list(group_keys or [])
+    if not keys:
+        _texts, keys, _txn_count = rules_service.list_candidate_matches_for_payee(
+            db,
+            payee_id=payee_id,
+            payee_name=name or None,
+            start_date=start_date,
+            end_date=end_date,
+        )
+    lines, txn_count = rules_service.list_needs_txn_match_lines(
         db,
-        payee_id=payee_id,
-        payee_name=name or None,
-        group_keys=group_keys,
+        group_keys=keys or None,
         start_date=start_date,
         end_date=end_date,
+        limit=limit,
     )
-    return MatchesOut(
+    return _matches_out_from_lines(
         kind="candidates",
         payee_id=payee_id,
         payee_name=name or "Matches",
-        count=len(items),
+        lines=lines,
         txn_count=txn_count,
-        popover_max=rules_service.MATCHES_POPOVER_MAX,
-        items=items,
         group_keys=keys,
     )
 
@@ -684,6 +723,7 @@ def get_rule_matches(
         group_keys=keys or None,
         start_date=start,
         end_date=end,
+        limit=rules_service.MATCHES_POPOVER_MAX,
     )
 
 
@@ -707,12 +747,13 @@ def download_rule_matches_csv(
         group_keys=keys or None,
         start_date=start,
         end_date=end,
+        limit=None,
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["payee_name", "kind", "bank_text"])
-    for text in data.items:
-        writer.writerow([data.payee_name, data.kind, text])
+    writer.writerow(["payee_name", "kind", "date", "amount", "bank_text"])
+    for row in data.rows:
+        writer.writerow([data.payee_name, data.kind, row.date, row.amount, row.bank_text])
     buf.seek(0)
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in data.payee_name)[:40]
     filename = f"rules_{kind_norm}_{safe or 'payee'}.csv"

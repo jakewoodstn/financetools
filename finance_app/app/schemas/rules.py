@@ -82,14 +82,22 @@ class LinkCandidatesResult(BaseModel):
     applied: int = 0
 
 
+class MatchRowOut(BaseModel):
+    date: str = ""
+    amount: str = ""
+    bank_text: str = ""
+
+
 class MatchesOut(BaseModel):
     kind: str
     payee_id: int | None = None
     payee_name: str
     count: int
     txn_count: int = 0
+    shown: int = 0
     popover_max: int
     items: list[str] = Field(default_factory=list)
+    rows: list[MatchRowOut] = Field(default_factory=list)
     group_keys: list[str] = Field(default_factory=list)
 
 

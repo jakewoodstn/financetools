@@ -144,6 +144,31 @@ def test_link_candidate_groups_links_matching_keys():
     apply.assert_called_once()
 
 
+def test_match_line_from_txn_includes_date_amount_text():
+    from datetime import date
+    from decimal import Decimal
+
+    txn = SimpleNamespace(
+        accounting_date=date(2026, 12, 1),
+        transaction_date=date(2026, 11, 30),
+        amount=Decimal("-12.34"),
+        description="STARBUCKS",
+        bank_orig_description="STARBUCKS #1",
+        orig_description=None,
+        external_id=99,
+    )
+    with patch("app.services.classification_rules.bank_text_for_transaction", return_value="STARBUCKS #1"):
+        line = rules._match_line_from_txn(txn)
+    assert line.date == "2026-12-01"
+    assert line.amount == "-12.34"
+    assert line.bank_text == "STARBUCKS #1"
+    assert "2026-12-01" in line.as_pipe_line()
+
+
+def test_matches_popover_max_is_fifty():
+    assert rules.MATCHES_POPOVER_MAX == 50
+
+
 def test_link_candidate_groups_respects_timeline_dates():
     """Link count must match the Payees board timeline, not all-time fingerprint hits."""
     from datetime import date
