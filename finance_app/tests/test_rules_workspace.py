@@ -166,15 +166,18 @@ def test_rules_page_smoke_payees_and_manage():
                             legacy = client.get("/rules?view=needs")
                             manage = client.get("/rules?view=manage")
     assert payees.status_code == 200
+    assert "Mappings" in payees.text
     assert "Match messy bank text" in payees.text
-    assert "Payees" in payees.text
     assert "Set category" not in payees.text
+    assert 'href="/rules?view=manage"' in payees.text
     assert legacy.status_code == 200
     assert "Match messy bank text" in legacy.text
     assert manage.status_code == 200
+    assert "Mappings" in manage.text
     assert "Category rules" in manage.text
     assert "Delete removes the rule only" in manage.text
     assert "Apply to uncategorized" in manage.text or "Saved category mappings" in manage.text
+    assert "Cat rules" not in manage.text.split("<nav")[1].split("</nav>")[0]
 
 
 def test_rules_api_list_endpoints_smoke():

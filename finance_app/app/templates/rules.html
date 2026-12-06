@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if view_mode == "manage" %}Category rules{% else %}Payees{% endif %}</title>
+  <title>Mappings</title>
   <link rel="stylesheet" href="/static/css/rules.css">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/account_colors.css">
@@ -11,12 +11,12 @@
 <body>
   <header class="page-header">
     {% include "_nav.html" %}
-    <h1>{% if view_mode == "manage" %}Category rules{% else %}Payees{% endif %}</h1>
+    <h1>Mappings</h1>
     <p class="subtitle">
       {% if view_mode == "manage" %}
-      Browse, edit, or delete saved category + tag mappings per payee
+      Category + tag rules per payee — apply to uncategorized transactions
       {% else %}
-      Match messy bank text to clean payees — category and tags live on Cat rules
+      Match messy bank text to clean payees — category and tags live under Category rules
       {% endif %}
     </p>
   </header>
@@ -96,6 +96,16 @@
     </aside>
 
     <section class="panel">
+      <div class="view-toggle">
+        {% if view_mode == "payees" %}
+        <span class="btn-primary">Payees</span>
+        <a class="btn-secondary" href="/rules?view=manage">Category rules</a>
+        {% else %}
+        <a class="btn-secondary" href="/rules?view=payees&amp;start={{ start_date }}&amp;end={{ end_date }}">Payees</a>
+        <span class="btn-primary">Category rules</span>
+        {% endif %}
+      </div>
+
       <div class="stats-row">
         {% if view_mode == "payees" %}
         <div class="stat"><strong>{{ needs_rows_covered }}</strong><span>Unlinked txns to link</span></div>

@@ -1,7 +1,6 @@
 <nav class="nav">
   <a href="/transcat" class="{% if nav_active == 'transcat' %}active{% endif %}">Transactions</a>
-  <a href="/rules" class="{% if nav_active == 'payees' or nav_active == 'rules' %}active{% endif %}">Payees</a>
-  <a href="/rules?view=manage" class="{% if nav_active == 'cat_rules' %}active{% endif %}">Cat rules</a>
+  <a href="/rules" class="{% if nav_active == 'mappings' or nav_active == 'payees' or nav_active == 'cat_rules' or nav_active == 'rules' %}active{% endif %}">Mappings</a>
   <a
     href="/import"
     class="nav-import{% if nav_active == 'import' %} active{% endif %}"

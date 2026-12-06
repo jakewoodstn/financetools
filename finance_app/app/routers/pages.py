@@ -259,8 +259,6 @@ def rules_workspace(
             "next_page_href": _page_href(page_params, result.page + 1, path="/rules")
             if result.page < result.total_pages
             else None,
-            **ui_page_context(
-                db, nav_active="cat_rules" if view_mode == "manage" else "payees"
-            ),
+            **ui_page_context(db, nav_active="mappings"),
         },
     )
