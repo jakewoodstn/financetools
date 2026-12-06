@@ -530,6 +530,8 @@ def link_payee_candidates(
             payee_id=payee_id,
             group_keys=body.group_keys,
             apply=body.apply,
+            start_date=body.start,
+            end_date=body.end,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -554,6 +556,8 @@ def link_candidates_by_name(
             payee_name=body.payee_name,
             group_keys=body.group_keys,
             apply=body.apply,
+            start_date=body.start,
+            end_date=body.end,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

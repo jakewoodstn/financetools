@@ -144,6 +144,41 @@ def test_link_candidate_groups_links_matching_keys():
     apply.assert_called_once()
 
 
+def test_link_candidate_groups_respects_timeline_dates():
+    """Link count must match the Payees board timeline, not all-time fingerprint hits."""
+    from datetime import date
+
+    from app.services.payee_normalize import payee_fingerprint
+
+    payee = SimpleNamespace(id=8, canonical_name="Starbucks")
+    raw = "STARBUCKS STORE 12345"
+    key = f"desc:{payee_fingerprint(raw)}"
+    in_range = SimpleNamespace(
+        payee_id=None,
+        description=raw,
+        bank_orig_description=raw,
+        orig_description=None,
+    )
+    db = MagicMock()
+    db.get.return_value = payee
+    # Query already date-filtered by the service; only in-range rows returned.
+    db.scalars.return_value.all.return_value = [in_range]
+
+    with patch("app.services.payees._ensure_aliases"):
+        with patch.object(rules, "_needs_date_clauses", return_value=[]) as date_clauses:
+            _, linked, _ = rules.link_candidate_groups(
+                db,
+                payee_id=8,
+                group_keys=[key],
+                apply=False,
+                start_date=date(2026, 11, 1),
+                end_date=date(2026, 12, 6),
+            )
+    assert linked == 1
+    date_clauses.assert_called_once_with(date(2026, 11, 1), date(2026, 12, 6))
+    assert in_range.payee_id == 8
+
+
 def test_rules_page_smoke_payees_and_manage():
     empty = rules.PayeeRulePage(
         items=[],

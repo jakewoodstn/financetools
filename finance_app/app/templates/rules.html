@@ -440,6 +440,7 @@
             group_keys: keys,
             payee_name: payeeName,
             apply: false,
+            ...linkDateRange(),
           }),
         });
         toast(`Linked ${linkResult.linked}`);
@@ -447,6 +448,17 @@
       } catch (err) {
         toast(err.message || "Manual edit failed", true);
       }
+    }
+
+    function linkDateRange() {
+      const startEl = document.getElementById("filter-start");
+      const endEl = document.getElementById("filter-end");
+      const start = (startEl && startEl.value) || START_DATE || null;
+      const end = (endEl && endEl.value) || END_DATE || null;
+      const out = {};
+      if (start) out.start = start;
+      if (end) out.end = end;
+      return out;
     }
 
     function makeChip(tag, chipRow) {
@@ -533,6 +545,7 @@
         group_keys: keys,
         apply: false,
         payee_name: row.dataset.payeeName || null,
+        ...linkDateRange(),
       };
       try {
         const url = payeeId

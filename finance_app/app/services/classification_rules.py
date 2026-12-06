@@ -1062,8 +1062,14 @@ def link_candidate_groups(
     group_keys: list[str],
     apply: bool = False,
     commit: bool = True,
+    start_date=None,
+    end_date=None,
 ) -> tuple[Payee, int, int]:
-    """Link unlinked Needs groups onto a payee (add aliases); optionally apply rule."""
+    """Link unlinked bank-text groups onto a payee (add aliases); optionally apply rule.
+
+    Date range matches the Payees board timeline so linked count equals the row's
+    "to link" scope (not all-time txs that share the same fingerprints).
+    """
     from app.services.payees import get_or_create_payee, _ensure_aliases
 
     name = (payee_name or "").strip()
@@ -1085,6 +1091,7 @@ def link_candidate_groups(
         select(BankTransaction).where(
             BankTransaction.category_status == txn_service.STATUS_NEEDS_CATEGORIZATION,
             BankTransaction.payee_id.is_(None),
+            *_needs_date_clauses(start_date, end_date),
         )
     ).all()
     linked = 0

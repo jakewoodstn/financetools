@@ -1,3 +1,5 @@
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -69,6 +71,8 @@ class LinkCandidatesRequest(BaseModel):
     group_keys: list[str] = Field(min_length=1)
     payee_name: str | None = None
     apply: bool = False
+    start: date | None = None
+    end: date | None = None
 
 
 class LinkCandidatesResult(BaseModel):
