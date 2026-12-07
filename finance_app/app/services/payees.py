@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from datetime import date
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ SOURCE_FINGERPRINT = "fingerprint"
 SOURCE_IMPORT = "import"
 HISTORY_SCAN_LIMIT = 800
 AUTOCOMPLETE_LIMIT = 20
+NEARBY_PAYEE_WINDOW = 5
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,16 @@ class PayeeSuggestion:
 class PayeeOut:
     id: int
     canonical_name: str
+
+
+@dataclass(frozen=True)
+class NeighborPayee:
+    id: int
+    canonical_name: str
+    use_count: int
+    latest_use: date | None
+    is_exact: bool = False
+    position: str = "after"  # before | exact | after
 
 
 def bank_text_for_transaction(txn: BankTransaction) -> str:
@@ -174,6 +186,98 @@ def autocomplete_payees(db: Session, query: str, *, limit: int = AUTOCOMPLETE_LI
         .limit(limit)
     ).all()
     return [PayeeOut(id=row.id, canonical_name=row.canonical_name) for row in rows]
+
+
+def _payee_usage_stats(
+    db: Session, payee_ids: list[int]
+) -> dict[int, tuple[int, date | None]]:
+    if not payee_ids:
+        return {}
+    effective = func.coalesce(
+        BankTransaction.accounting_date, BankTransaction.transaction_date
+    )
+    rows = db.execute(
+        select(
+            BankTransaction.payee_id,
+            func.count(),
+            func.max(effective),
+        )
+        .where(BankTransaction.payee_id.in_(payee_ids))
+        .group_by(BankTransaction.payee_id)
+    ).all()
+    return {
+        int(pid): (int(cnt), latest if isinstance(latest, date) else None)
+        for pid, cnt, latest in rows
+        if pid is not None
+    }
+
+
+def neighboring_payees(
+    db: Session,
+    name: str,
+    *,
+    before: int = NEARBY_PAYEE_WINDOW,
+    after: int = NEARBY_PAYEE_WINDOW,
+) -> list[NeighborPayee]:
+    """Alphabetically nearby payees that already have aliases applied.
+
+    Only payees with at least one payee_aliases row are considered — not every
+    ledger payee name. Independent of whether they map to the current bank text.
+    """
+    needle = (name or "").strip()
+    if not needle:
+        return []
+    before_n = max(0, int(before))
+    after_n = max(0, int(after))
+    needle_l = needle.lower()
+    name_key = func.lower(Payee.canonical_name)
+    # Payees that have had aliasing applied (canonical + at least one alias).
+    aliased = (
+        select(Payee.id, Payee.canonical_name)
+        .where(Payee.id.in_(select(PayeeAlias.payee_id).distinct()))
+    )
+
+    before_rows = list(
+        reversed(
+            db.execute(
+                aliased.where(name_key < needle_l)
+                .order_by(name_key.desc())
+                .limit(before_n)
+            ).all()
+        )
+    )
+    exact_row = db.execute(
+        aliased.where(name_key == needle_l).limit(1)
+    ).first()
+    after_rows = db.execute(
+        aliased.where(name_key > needle_l)
+        .order_by(name_key.asc())
+        .limit(after_n)
+    ).all()
+
+    ordered: list[tuple[int, str, str, bool]] = []
+    for pid, pname in before_rows:
+        ordered.append((int(pid), pname, "before", False))
+    if exact_row is not None:
+        ordered.append((int(exact_row[0]), exact_row[1], "exact", True))
+    for pid, pname in after_rows:
+        ordered.append((int(pid), pname, "after", False))
+
+    stats = _payee_usage_stats(db, [pid for pid, _, _, _ in ordered])
+    results: list[NeighborPayee] = []
+    for pid, pname, position, is_exact in ordered:
+        use_count, latest = stats.get(pid, (0, None))
+        results.append(
+            NeighborPayee(
+                id=pid,
+                canonical_name=pname,
+                use_count=use_count,
+                latest_use=latest,
+                is_exact=is_exact,
+                position=position,
+            )
+        )
+    return results
 
 
 def apply_payee_name(

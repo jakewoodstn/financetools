@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mappings</title>
-  <link rel="stylesheet" href="/static/css/rules.css?v=cf1f25d-zebra2">
+  <link rel="stylesheet" href="/static/css/rules.css?v=nearby-aliased-1">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/account_colors.css">
 </head>
@@ -157,8 +157,10 @@
                   {% endif %}
                 {% elif row.recommendation_source %}
                   Recommended clean payee — link the bank text below
+                  · <button type="button" class="btn-link btn-nearby-payees">Nearby aliased payees</button>
                 {% elif row.is_clean_payee %}
                   Clean payee — link matching bank text
+                  · <button type="button" class="btn-link btn-nearby-payees">Nearby aliased payees</button>
                 {% else %}
                   No clean-payee suggestion yet — name it, then link
                 {% endif %}
@@ -279,6 +281,28 @@
       </div>
       <div class="rule-actions">
         <button type="button" class="btn-secondary" id="matches-popover-download">Download CSV</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="matches-popover" id="nearby-popover" hidden>
+    <div class="matches-popover-card" role="dialog" aria-modal="true" aria-labelledby="nearby-popover-title">
+      <div class="matches-popover-header">
+        <strong id="nearby-popover-title">Nearby aliased payees</strong>
+        <button type="button" class="btn-link" id="nearby-popover-close">Close</button>
+      </div>
+      <p class="rule-detail" id="nearby-popover-sub"></p>
+      <div class="matches-table-wrap">
+        <table class="matches-table" id="nearby-popover-table">
+          <thead>
+            <tr>
+              <th class="matches-col-payee">Payee</th>
+              <th class="matches-col-uses">Times used</th>
+              <th class="matches-col-latest">Latest use</th>
+            </tr>
+          </thead>
+          <tbody id="nearby-popover-list"></tbody>
+        </table>
       </div>
     </div>
   </div>
@@ -710,6 +734,51 @@
       popoverDownloadUrl = "";
     }
 
+    async function openNearbyPayees(row) {
+      const name = (row.dataset.payeeName || "").trim();
+      if (!name) return;
+      const pop = document.getElementById("nearby-popover");
+      const list = document.getElementById("nearby-popover-list");
+      const title = document.getElementById("nearby-popover-title");
+      const sub = document.getElementById("nearby-popover-sub");
+      try {
+        const data = await api(
+          `/api/payees/neighbors?name=${encodeURIComponent(name)}&before=5&after=5`
+        );
+        title.textContent = `Nearby aliased payees — ${data.anchor}`;
+        const items = data.items || [];
+        if (!items.length) {
+          sub.textContent = "No aliased payees alphabetically near this name.";
+          list.innerHTML = "";
+        } else {
+          const before = items.filter((i) => i.position === "before").length;
+          const after = items.filter((i) => i.position === "after").length;
+          const exact = items.some((i) => i.is_exact);
+          sub.textContent = exact
+            ? `${before} before · exact match · ${after} after (aliased payees only)`
+            : `${before} before · ${after} after (aliased payees only)`;
+          list.innerHTML = items.map((i) => `
+            <tr class="${i.is_exact ? "is-exact-payee" : ""}">
+              <td class="matches-col-payee">${escapeHtml(i.canonical_name)}${i.is_exact ? " <span class=\"pill is-on\">exact</span>" : ""}</td>
+              <td class="matches-col-uses">${Number(i.use_count || 0).toLocaleString()}</td>
+              <td class="matches-col-latest">${escapeHtml(i.latest_use || "—")}</td>
+            </tr>
+          `).join("");
+        }
+        pop.hidden = false;
+      } catch (err) {
+        toast(err.message || "Could not load nearby payees", true);
+      }
+    }
+
+    function closeNearbyPopover() {
+      document.getElementById("nearby-popover").hidden = true;
+    }
+    document.getElementById("nearby-popover-close")?.addEventListener("click", closeNearbyPopover);
+    document.getElementById("nearby-popover")?.addEventListener("click", (e) => {
+      if (e.target.id === "nearby-popover") closeNearbyPopover();
+    });
+
     async function ignoreRow(row) {
       const name = row.dataset.payeeName;
       if (!name) return;
@@ -777,6 +846,8 @@
         linkCandidates(row);
       } else if (e.target.closest(".btn-ignore")) {
         ignoreRow(row);
+      } else if (e.target.closest(".btn-nearby-payees")) {
+        openNearbyPayees(row);
       } else if (e.target.closest(".btn-view-matches")) {
         openMatchesPopover(row, e.target.closest(".btn-view-matches").dataset.kind || "candidates");
       } else if (e.target.closest(".btn-download-matches")) {

@@ -45,3 +45,61 @@ def test_suggest_falls_back_to_brand_list():
 
     hit = suggest_payee(db, txn)
     assert hit == PayeeSuggestion("Amazon", 0, "brand")
+
+
+def test_neighboring_payees_only_aliased_and_ordered():
+    from datetime import date
+    from unittest.mock import MagicMock, patch
+
+    from app.services import payees as payee_service
+
+    db = MagicMock()
+    # execute() is called for before, exact, after, then usage stats
+    # DB returns before-window in desc name order; service reverses to ascending.
+    before_desc = [(1, "Apple"), (2, "Amazon")]
+    exact = (3, "Quip")
+    after = [(4, "Quip Nyc Inc"), (5, "Target")]
+    stats_rows = [
+        (1, 10, date(2026, 1, 1)),
+        (2, 5, date(2026, 2, 1)),
+        (3, 34, date(2026, 3, 1)),
+        (4, 8, date(2026, 4, 1)),
+        (5, 1, None),
+    ]
+
+    calls = {"n": 0}
+
+    class Result:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+        def first(self):
+            return self._rows[0] if self._rows else None
+
+    def execute(stmt):
+        calls["n"] += 1
+        n = calls["n"]
+        if n == 1:
+            return Result(before_desc)
+        if n == 2:
+            return Result([exact])
+        if n == 3:
+            return Result(after)
+        return Result(stats_rows)
+
+    db.execute.side_effect = execute
+    rows = payee_service.neighboring_payees(db, "Quip", before=2, after=2)
+    assert [r.canonical_name for r in rows] == [
+        "Amazon",
+        "Apple",
+        "Quip",
+        "Quip Nyc Inc",
+        "Target",
+    ]
+    assert rows[2].is_exact is True
+    assert rows[2].use_count == 34
+    assert rows[0].position == "before"
+    assert rows[3].position == "after"

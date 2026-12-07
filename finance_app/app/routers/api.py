@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.payee import (
+    NeighborPayeeOut,
+    NeighborPayeesOut,
     PayeeApplyRequest,
     PayeeApplyResult,
     PayeeAutocompleteItem,
@@ -149,6 +151,31 @@ def search_payees(
 ) -> list[PayeeAutocompleteItem]:
     rows = payee_service.autocomplete_payees(db, q, limit=limit)
     return [PayeeAutocompleteItem(id=r.id, canonical_name=r.canonical_name) for r in rows]
+
+
+@router.get("/payees/neighbors", response_model=NeighborPayeesOut)
+def nearby_payees(
+    name: str = Query(min_length=1),
+    before: int = Query(default=5, ge=0, le=20),
+    after: int = Query(default=5, ge=0, le=20),
+    db: Session = Depends(get_db),
+) -> NeighborPayeesOut:
+    """On-demand alphabetical neighbors around a suggested payee name."""
+    rows = payee_service.neighboring_payees(db, name, before=before, after=after)
+    return NeighborPayeesOut(
+        anchor=name.strip(),
+        items=[
+            NeighborPayeeOut(
+                id=r.id,
+                canonical_name=r.canonical_name,
+                use_count=r.use_count,
+                latest_use=r.latest_use,
+                is_exact=r.is_exact,
+                position=r.position,
+            )
+            for r in rows
+        ],
+    )
 
 
 @router.post("/transactions/payee/suggest", response_model=PayeeSuggestionOut | None)

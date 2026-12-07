@@ -377,6 +377,33 @@ body {
   width: auto;
 }
 
+.matches-col-payee {
+  width: auto;
+}
+
+.matches-col-uses {
+  width: 6.5rem;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.matches-table th.matches-col-uses,
+.matches-table td.matches-col-uses {
+  text-align: right;
+}
+
+.matches-col-latest {
+  width: 7.5rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.matches-table tbody tr.is-exact-payee td {
+  background: #e8f0ff;
+  font-weight: 600;
+}
+
 .matches-col-text code {
   font-size: 0.78rem;
   word-break: break-word;

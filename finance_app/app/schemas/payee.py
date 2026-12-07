@@ -1,3 +1,5 @@
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -24,3 +26,17 @@ class PayeeApplyResult(BaseModel):
 class PayeeAutocompleteItem(BaseModel):
     id: int
     canonical_name: str
+
+
+class NeighborPayeeOut(BaseModel):
+    id: int
+    canonical_name: str
+    use_count: int = 0
+    latest_use: date | None = None
+    is_exact: bool = False
+    position: str = "after"
+
+
+class NeighborPayeesOut(BaseModel):
+    anchor: str
+    items: list[NeighborPayeeOut] = Field(default_factory=list)
