@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mappings</title>
-  <link rel="stylesheet" href="/static/css/rules.css?v=nearby-override-2">
+  <link rel="stylesheet" href="/static/css/rules.css?v=payees-sections-1">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/account_colors.css">
 </head>
@@ -119,7 +119,32 @@
 
       {% if rows %}
       <div class="rule-list" id="rule-list">
+        {% set section = namespace(opened_with=none, showed_no_rec=false) %}
         {% for row in rows %}
+        {% if view_mode == "payees" %}
+          {% set has_rec = row.recommendation_source or row.is_clean_payee %}
+          {% if section.opened_with is none %}
+            {% set section.opened_with = "rec" if has_rec else "none" %}
+            {% if has_rec %}
+            <div class="rule-section-break" role="presentation">
+              <h2 class="rule-section-heading">With suggestions</h2>
+              <p class="rule-section-sub">Recommended or clean payee names — ready to link</p>
+            </div>
+            {% else %}
+            <div class="rule-section-break is-no-rec" role="presentation">
+              <h2 class="rule-section-heading">No suggestion yet</h2>
+              <p class="rule-section-sub">Name these, then link the bank text</p>
+            </div>
+            {% set section.showed_no_rec = true %}
+            {% endif %}
+          {% elif not has_rec and not section.showed_no_rec %}
+            <div class="rule-section-break is-no-rec" role="presentation">
+              <h2 class="rule-section-heading">No suggestion yet</h2>
+              <p class="rule-section-sub">Name these, then link the bank text</p>
+            </div>
+            {% set section.showed_no_rec = true %}
+          {% endif %}
+        {% endif %}
         <article
           class="rule-row"
           data-payee-id="{{ row.payee_id if row.payee_id is not none else '' }}"
