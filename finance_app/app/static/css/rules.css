@@ -419,15 +419,6 @@ body {
   background: #e6f4ea;
 }
 
-.link-override-note {
-  display: inline;
-  color: var(--text-muted, #4a5a6a);
-}
-
-.link-override-note strong {
-  color: var(--text, #1a2a3a);
-}
-
 .matches-col-text code {
   font-size: 0.78rem;
   word-break: break-word;

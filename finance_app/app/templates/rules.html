@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mappings</title>
-  <link rel="stylesheet" href="/static/css/rules.css?v=nearby-override-1">
+  <link rel="stylesheet" href="/static/css/rules.css?v=nearby-override-2">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/account_colors.css">
 </head>
@@ -135,7 +135,7 @@
           <div class="rule-row-main">
             <div class="rule-meta">
               <div class="rule-title">
-                <span>{{ row.payee_name }}</span>
+                <span class="rule-title-name">{{ row.payee_name }}</span>
                 {% if view_mode == "payees" %}
                 {% if row.recommendation_source %}
                 <span class="pill is-on">Suggested via {{ row.recommendation_source }}</span>
@@ -596,30 +596,13 @@
       };
     }
 
-    function updateLinkOverrideUi(row) {
-      const detail = row.querySelector(".rule-detail");
-      if (!detail) return;
-      let note = detail.querySelector(".link-override-note");
-      const target = linkTarget(row);
-      if (!target.isOverride) {
-        if (note) note.remove();
-        return;
-      }
-      if (!note) {
-        note = document.createElement("span");
-        note.className = "link-override-note";
-        detail.appendChild(document.createTextNode(" "));
-        detail.appendChild(note);
-      }
-      note.innerHTML =
-        `· Linking as <strong>${escapeHtml(target.payeeName || "")}</strong> ` +
-        `<button type="button" class="btn-link btn-clear-link-override">clear</button>`;
-    }
-
     function setLinkOverride(row, payeeId, payeeName) {
       row.dataset.linkPayeeId = String(payeeId || "");
       row.dataset.linkPayeeName = String(payeeName || "");
-      updateLinkOverrideUi(row);
+      // Show the override as the row title (keep data-payee-name as the
+      // original suggestion so Nearby still anchors on it).
+      const title = row.querySelector(".rule-title-name");
+      if (title && payeeName) title.textContent = payeeName;
       // Ensure a Link button exists when an override is chosen (orphan rows).
       const actions = row.querySelector(".rule-actions");
       if (actions && Number(row.dataset.candidateCount || 0) > 0) {
@@ -632,12 +615,6 @@
           actions.insertBefore(linkBtn, actions.firstChild);
         }
       }
-    }
-
-    function clearLinkOverride(row) {
-      delete row.dataset.linkPayeeId;
-      delete row.dataset.linkPayeeName;
-      updateLinkOverrideUi(row);
     }
 
     async function linkCandidates(row) {
@@ -939,8 +916,6 @@
         closeConfirm(row);
         if (row.classList.contains("is-editing") && !row.querySelector(".edit-payee-name")) closeEditor(row);
         else renderEditor(row);
-      } else if (e.target.closest(".btn-clear-link-override")) {
-        clearLinkOverride(row);
       } else if (e.target.closest(".btn-link-candidates")) {
         linkCandidates(row);
       } else if (e.target.closest(".btn-ignore")) {
