@@ -227,11 +227,12 @@ def neighboring_payees(
     before: int = NEARBY_PAYEE_WINDOW,
     after: int = NEARBY_PAYEE_WINDOW,
 ) -> list[NeighborPayee]:
-    """Alphabetically nearby payees that already have aliases applied.
+    """Alphabetically nearby clean canonical payees that have aliases.
 
-    Only payees with at least one payee_aliases row are considered — not every
-    ledger payee name. Usage counts / latest use are all-time (2019-01-01 → today),
-    not the Payees board date filter.
+    Import creates a self-alias for almost every raw bank string (raw_text ==
+    canonical_name), so "has a payee_aliases row" alone still surfaces dumps.
+    Neighbors are therefore: payee_aliases present AND looks_like_clean_payee_name.
+    Usage is all-time (2019-01-01 → today), not the Payees board date filter.
     """
     needle = (name or "").strip()
     if not needle:
@@ -240,37 +241,60 @@ def neighboring_payees(
     after_n = max(0, int(after))
     needle_l = needle.lower()
     name_key = func.lower(Payee.canonical_name)
-    # Payees that have had aliasing applied (canonical + at least one alias).
-    aliased = (
-        select(Payee.id, Payee.canonical_name)
-        .where(Payee.id.in_(select(PayeeAlias.payee_id).distinct()))
-    )
 
-    before_rows = list(
+    # Oversample then filter unclean import dumps in Python — SQL can't run the
+    # same cleanliness heuristics. Fetch more than the window so ±N survive.
+    fetch_n = max(before_n, after_n) * 8 + 20
+
+    before_raw = list(
         reversed(
             db.execute(
-                aliased.where(name_key < needle_l)
+                select(Payee.id, Payee.canonical_name)
+                .where(
+                    Payee.id.in_(select(PayeeAlias.payee_id).distinct()),
+                    name_key < needle_l,
+                )
                 .order_by(name_key.desc())
-                .limit(before_n)
+                .limit(fetch_n)
             ).all()
         )
     )
     exact_row = db.execute(
-        aliased.where(name_key == needle_l).limit(1)
+        select(Payee.id, Payee.canonical_name)
+        .where(
+            Payee.id.in_(select(PayeeAlias.payee_id).distinct()),
+            name_key == needle_l,
+        )
+        .limit(1)
     ).first()
-    after_rows = db.execute(
-        aliased.where(name_key > needle_l)
+    after_raw = db.execute(
+        select(Payee.id, Payee.canonical_name)
+        .where(
+            Payee.id.in_(select(PayeeAlias.payee_id).distinct()),
+            name_key > needle_l,
+        )
         .order_by(name_key.asc())
-        .limit(after_n)
+        .limit(fetch_n)
     ).all()
+
+    before_rows = [
+        (int(pid), pname)
+        for pid, pname in before_raw
+        if looks_like_clean_payee_name(pname)
+    ][-before_n:]
+    after_rows = [
+        (int(pid), pname)
+        for pid, pname in after_raw
+        if looks_like_clean_payee_name(pname)
+    ][:after_n]
 
     ordered: list[tuple[int, str, str, bool]] = []
     for pid, pname in before_rows:
-        ordered.append((int(pid), pname, "before", False))
-    if exact_row is not None:
+        ordered.append((pid, pname, "before", False))
+    if exact_row is not None and looks_like_clean_payee_name(exact_row[1]):
         ordered.append((int(exact_row[0]), exact_row[1], "exact", True))
     for pid, pname in after_rows:
-        ordered.append((int(pid), pname, "after", False))
+        ordered.append((pid, pname, "after", False))
 
     stats = _payee_usage_stats(db, [pid for pid, _, _, _ in ordered])
     results: list[NeighborPayee] = []

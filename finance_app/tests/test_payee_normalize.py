@@ -57,11 +57,20 @@ def test_empty():
 def test_looks_like_clean_payee_name():
     assert looks_like_clean_payee_name("AdhereHealth")
     assert looks_like_clean_payee_name("Amazon Marketplace")
+    assert looks_like_clean_payee_name("Sonic Drive-in")
+    assert looks_like_clean_payee_name("Quip")
     assert not looks_like_clean_payee_name(
         "ADHEREHEALTH SOL DES:PAYROLL ID:12V05 A0A50CJP1 INDN:WOODS, JAKE CO ID:XXXXX34033 PPD"
     )
     assert not looks_like_clean_payee_name(
         "Adherehealth Sol Des:payroll Id:12v05 A0a50cjp1 Indn:woods, Jake Co Id:xxxxxx4033 Ppd"
+    )
+    # Import self-aliases still leave POS dumps as canonical_name — reject those.
+    assert not looks_like_clean_payee_name(
+        "SONIC DRIVE IN #2012 01/18 PURCHASE 615-791-1300 TN"
+    )
+    assert not looks_like_clean_payee_name(
+        "PUBLIX #160 04/25 PURCHASE FRANKLIN TN"
     )
     assert not looks_like_clean_payee_name("")
     assert not looks_like_clean_payee_name(None)

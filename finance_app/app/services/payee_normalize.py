@@ -78,10 +78,27 @@ _BANK_BLOB_MARKERS = re.compile(
     """,
     re.VERBOSE | re.IGNORECASE,
 )
+# POS / card-dump leftovers that fingerprinting would otherwise collapse into a
+# short "clean-looking" token list (e.g. SONIC DRIVE IN #2012 01/18 PURCHASE…).
+_POS_DUMP_MARKERS = re.compile(
+    r"""
+    \bPURCHASE\b
+    |\bMOBILE\b
+    |\bREFUND\b
+    |\bPOS\b
+    |\#\s*\d+                          # store / location number
+    |\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b  # embedded MMDD date
+    |\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b # phone
+    |\bXXX-XX
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+_TRAILING_STATE_RE = re.compile(r"\b[A-Z]{2}\s*$", re.IGNORECASE)
 
 # Clean hand-entered payee names stay short; import blobs do not.
 _MAX_CLEAN_NAME_LEN = 80
 _MAX_CLEAN_TOKEN_COUNT = 4
+_MAX_CLEAN_RAW_WORDS = 5
 
 
 def normalize_payee_text(raw: str | None) -> str:
@@ -130,8 +147,10 @@ def payee_prefix_key(raw: str | None, *, n: int = 3) -> str:
 def looks_like_clean_payee_name(name: str | None) -> bool:
     """True for hand-cleaned payee labels; false for leftover bank/ACH blobs.
 
-    Used so Suggest can ignore import-created payees whose canonical_name is
-    still essentially the raw bank description.
+    Used so Suggest / nearby-payee grids ignore import-created payees whose
+    canonical_name is still essentially the raw bank description. Import often
+    creates a self-alias (raw_text == canonical_name), so "has an alias" alone
+    is not enough — the label itself must look cleaned.
     """
     if not name:
         return False
@@ -141,6 +160,14 @@ def looks_like_clean_payee_name(name: str | None) -> bool:
     if len(text) > _MAX_CLEAN_NAME_LEN:
         return False
     if _BANK_BLOB_MARKERS.search(text):
+        return False
+    if _POS_DUMP_MARKERS.search(text):
+        return False
+    raw_words = text.split()
+    if len(raw_words) > _MAX_CLEAN_RAW_WORDS:
+        return False
+    # Clean names are merchant labels, not "… CITY ST" card dumps.
+    if len(raw_words) >= 3 and _TRAILING_STATE_RE.search(text):
         return False
     tokens = fingerprint_tokens(text)
     if not tokens:
