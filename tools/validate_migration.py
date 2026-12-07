@@ -534,28 +534,26 @@ def run_layer3(mssql_cur, pg_cur) -> list[CheckResult]:
         )
     )
 
+    # Import must not create self-aliases (raw_text == canonical_name).
     pg_cur.execute(
-        f"""
-        SELECT COUNT(*) FROM (
-            SELECT DISTINCT {PAYEE_EXPR} AS payee_text
-            FROM bank_transactions
-            WHERE {PAYEE_EXPR} IS NOT NULL
-        ) d
-        WHERE NOT EXISTS (
-            SELECT 1 FROM payee_aliases pa WHERE pa.raw_text = d.payee_text
-        )
+        """
+        SELECT COUNT(*)
+        FROM payee_aliases pa
+        JOIN payees p ON p.id = pa.payee_id
+        WHERE pa.source = 'import'
+          AND lower(pa.raw_text) = lower(p.canonical_name)
         """
     )
-    missing_aliases = pg_cur.fetchone()[0]
+    import_self_aliases = pg_cur.fetchone()[0]
     results.append(
         CheckResult(
             3,
-            "payee alias coverage",
-            "PASS" if missing_aliases == 0 else "FAIL",
-            "",
+            "no import self-aliases",
+            "PASS" if import_self_aliases == 0 else "FAIL",
+            "import must not insert raw_text == canonical_name",
             0,
-            missing_aliases,
-            missing_aliases,
+            import_self_aliases,
+            import_self_aliases,
         )
     )
 
@@ -830,28 +828,26 @@ def run_layer3_pg_only(pg_cur, manifest: dict | None = None) -> list[CheckResult
         )
     )
 
+    # Import must not create self-aliases (raw_text == canonical_name).
     pg_cur.execute(
-        f"""
-        SELECT COUNT(*) FROM (
-            SELECT DISTINCT {PAYEE_EXPR} AS payee_text
-            FROM bank_transactions
-            WHERE {PAYEE_EXPR} IS NOT NULL
-        ) d
-        WHERE NOT EXISTS (
-            SELECT 1 FROM payee_aliases pa WHERE pa.raw_text = d.payee_text
-        )
+        """
+        SELECT COUNT(*)
+        FROM payee_aliases pa
+        JOIN payees p ON p.id = pa.payee_id
+        WHERE pa.source = 'import'
+          AND lower(pa.raw_text) = lower(p.canonical_name)
         """
     )
-    missing_aliases = pg_cur.fetchone()[0]
+    import_self_aliases = pg_cur.fetchone()[0]
     results.append(
         CheckResult(
             3,
-            "payee alias coverage",
-            "PASS" if missing_aliases == 0 else "FAIL",
-            "",
+            "no import self-aliases",
+            "PASS" if import_self_aliases == 0 else "FAIL",
+            "import must not insert raw_text == canonical_name",
             0,
-            missing_aliases,
-            missing_aliases,
+            import_self_aliases,
+            import_self_aliases,
         )
     )
 

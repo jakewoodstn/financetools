@@ -229,9 +229,9 @@ def neighboring_payees(
 ) -> list[NeighborPayee]:
     """Alphabetically nearby clean canonical payees that have aliases.
 
-    Import creates a self-alias for almost every raw bank string (raw_text ==
-    canonical_name), so "has a payee_aliases row" alone still surfaces dumps.
-    Neighbors are therefore: payee_aliases present AND looks_like_clean_payee_name.
+    Historical import self-aliases (raw_text == canonical_name) still exist in
+    older DBs, so "has a payee_aliases row" alone can surface dumps. Neighbors
+    require an alias row AND looks_like_clean_payee_name.
     Usage is all-time (2019-01-01 → today), not the Payees board date filter.
     """
     needle = (name or "").strip()
@@ -362,9 +362,17 @@ def get_or_create_payee(db: Session, canonical_name: str) -> Payee:
 
 
 def _ensure_aliases(db: Session, payee_id: int, raw_bank_text: str) -> None:
+    """Record bank-text → payee mappings. Never create self-aliases.
+
+    A row where lower(raw_text) == lower(canonical_name) adds no matching power
+    (import used to insert those for every payee). Skip them; keep/retarget only
+    aliases that actually differ from the canonical label.
+    """
     raw = (raw_bank_text or "").strip()
     if not raw:
         return
+    payee = db.get(Payee, payee_id)
+    canonical_l = (payee.canonical_name if payee else "").strip().lower()
     fp = payee_fingerprint(raw)
     desired: list[tuple[str, str]] = [(raw, SOURCE_USER)]
     if fp and fp.lower() != raw.lower():
@@ -372,6 +380,8 @@ def _ensure_aliases(db: Session, payee_id: int, raw_bank_text: str) -> None:
 
     for text, source in desired:
         key = text.lower()
+        if canonical_l and key == canonical_l:
+            continue  # self-alias — not useful
         other = db.scalar(
             select(PayeeAlias).where(func.lower(PayeeAlias.raw_text) == key)
         )

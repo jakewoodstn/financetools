@@ -504,13 +504,9 @@ def backfill_payees(pg_cur) -> tuple[int, int]:
     pg_cur.execute("SELECT COUNT(*) FROM payees")
     payee_count = pg_cur.fetchone()[0]
 
-    pg_cur.execute(
-        f"""
-        INSERT INTO payee_aliases (payee_id, raw_text, source)
-        SELECT p.id, p.canonical_name, 'import'
-        FROM payees p
-        """
-    )
+    # Do NOT insert self-aliases (raw_text == canonical_name). Payee rows still
+    # get linked via payee_id below; real aliases are created later when a user
+    # links bank text → a (usually cleaner) canonical payee.
     pg_cur.execute("SELECT COUNT(*) FROM payee_aliases")
     alias_count = pg_cur.fetchone()[0]
 
