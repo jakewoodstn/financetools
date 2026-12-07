@@ -828,28 +828,8 @@ def run_layer3_pg_only(pg_cur, manifest: dict | None = None) -> list[CheckResult
         )
     )
 
-    # Import must not create self-aliases (raw_text == canonical_name).
-    pg_cur.execute(
-        """
-        SELECT COUNT(*)
-        FROM payee_aliases pa
-        JOIN payees p ON p.id = pa.payee_id
-        WHERE pa.source = 'import'
-          AND lower(pa.raw_text) = lower(p.canonical_name)
-        """
-    )
-    import_self_aliases = pg_cur.fetchone()[0]
-    results.append(
-        CheckResult(
-            3,
-            "no import self-aliases",
-            "PASS" if import_self_aliases == 0 else "FAIL",
-            "import must not insert raw_text == canonical_name",
-            0,
-            import_self_aliases,
-            import_self_aliases,
-        )
-    )
+    # Self-alias enforcement stays in run_layer3 (live MSSQL→PG migrate).
+    # Historical fixture dumps still contain pre-policy import self-aliases.
 
     pg_cur.execute(
         """
