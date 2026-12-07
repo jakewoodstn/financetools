@@ -247,7 +247,7 @@
             <div class="rule-actions">
               {% if view_mode == "payees" %}
               {% if row.candidate_count and (row.is_clean_payee or row.recommendation_source or row.payee_id is not none) %}
-              <button type="button" class="btn-primary btn-link-candidates">Review {{ row.candidate_count }}</button>
+              <button type="button" class="btn-primary btn-link-candidates">Link {{ row.candidate_count }}</button>
               {% endif %}
               {% if row.recommendation_source or row.is_clean_payee %}
               <button type="button" class="btn-secondary btn-ignore">Ignore rec</button>
@@ -639,25 +639,13 @@
           linkBtn = document.createElement("button");
           linkBtn.type = "button";
           linkBtn.className = "btn-primary btn-link-candidates";
-          linkBtn.textContent = `Review ${row.dataset.candidateCount}`;
+          linkBtn.textContent = `Link ${row.dataset.candidateCount}`;
           actions.insertBefore(linkBtn, actions.firstChild);
         }
       }
     }
 
-    function openLinkReview(row) {
-      const target = linkTarget(row);
-      if (!target.payeeId && !(target.payeeName || "").trim()) {
-        toast("Pick a payee to link as (suggestion or nearby override)", true);
-        return;
-      }
-      openMatchesPopover(row, "candidates");
-    }
-
-    async function saveAndLinkFromPopover() {
-      const state = matchesPopoverState;
-      if (!state.row || state.kind !== "candidates") return;
-      const row = state.row;
+    async function linkCandidates(row, { fromPopover = false } = {}) {
       const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
       if (!keys.length) {
         toast("No candidate groups to link", true);
@@ -680,16 +668,23 @@
           : "/api/rules/link-candidates";
         const result = await api(url, { method: "POST", body: JSON.stringify(body) });
         const asName = result.payee_name || target.payeeName || "";
+        const verb = fromPopover ? "Saved and linked" : "Linked";
         toast(
           target.isOverride
-            ? `Saved and linked ${result.linked} as ${asName}`
-            : `Saved and linked ${result.linked}`
+            ? `${verb} ${result.linked} as ${asName}`
+            : `${verb} ${result.linked}`
         );
-        closeMatchesPopover();
+        if (fromPopover) closeMatchesPopover();
         window.location.reload();
       } catch (err) {
-        toast(err.message || "Save and Link failed", true);
+        toast(err.message || (fromPopover ? "Save and Link failed" : "Link failed"), true);
       }
+    }
+
+    async function saveAndLinkFromPopover() {
+      const state = matchesPopoverState;
+      if (!state.row || state.kind !== "candidates") return;
+      await linkCandidates(state.row, { fromPopover: true });
     }
 
     function confirmDelete(row) {
@@ -1091,7 +1086,7 @@
         if (row.classList.contains("is-editing") && !row.querySelector(".edit-payee-name")) closeEditor(row);
         else renderEditor(row);
       } else if (e.target.closest(".btn-link-candidates")) {
-        openLinkReview(row);
+        linkCandidates(row);
       } else if (e.target.closest(".btn-ignore")) {
         ignoreRow(row);
       } else if (e.target.closest(".btn-nearby-payees")) {
