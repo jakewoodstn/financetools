@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mappings</title>
-  <link rel="stylesheet" href="/static/css/rules.css?v=nearby-aliased-1">
+  <link rel="stylesheet" href="/static/css/rules.css?v=nearby-override-1">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/account_colors.css">
 </head>
@@ -299,6 +299,7 @@
               <th class="matches-col-payee">Payee</th>
               <th class="matches-col-uses">Times used</th>
               <th class="matches-col-latest">Latest use</th>
+              <th class="matches-col-action">Link as</th>
             </tr>
           </thead>
           <tbody id="nearby-popover-list"></tbody>
@@ -577,25 +578,96 @@
       }
     }
 
+    function linkTarget(row) {
+      // Nearby override wins over the row suggestion / existing payee id.
+      const overrideId = (row.dataset.linkPayeeId || "").trim();
+      const overrideName = (row.dataset.linkPayeeName || "").trim();
+      if (overrideId || overrideName) {
+        return {
+          payeeId: overrideId || null,
+          payeeName: overrideName || row.dataset.payeeName || null,
+          isOverride: true,
+        };
+      }
+      return {
+        payeeId: (row.dataset.payeeId || "").trim() || null,
+        payeeName: row.dataset.payeeName || null,
+        isOverride: false,
+      };
+    }
+
+    function updateLinkOverrideUi(row) {
+      const detail = row.querySelector(".rule-detail");
+      if (!detail) return;
+      let note = detail.querySelector(".link-override-note");
+      const target = linkTarget(row);
+      if (!target.isOverride) {
+        if (note) note.remove();
+        return;
+      }
+      if (!note) {
+        note = document.createElement("span");
+        note.className = "link-override-note";
+        detail.appendChild(document.createTextNode(" "));
+        detail.appendChild(note);
+      }
+      note.innerHTML =
+        `· Linking as <strong>${escapeHtml(target.payeeName || "")}</strong> ` +
+        `<button type="button" class="btn-link btn-clear-link-override">clear</button>`;
+    }
+
+    function setLinkOverride(row, payeeId, payeeName) {
+      row.dataset.linkPayeeId = String(payeeId || "");
+      row.dataset.linkPayeeName = String(payeeName || "");
+      updateLinkOverrideUi(row);
+      // Ensure a Link button exists when an override is chosen (orphan rows).
+      const actions = row.querySelector(".rule-actions");
+      if (actions && Number(row.dataset.candidateCount || 0) > 0) {
+        let linkBtn = actions.querySelector(".btn-link-candidates");
+        if (!linkBtn) {
+          linkBtn = document.createElement("button");
+          linkBtn.type = "button";
+          linkBtn.className = "btn-primary btn-link-candidates";
+          linkBtn.textContent = `Link ${row.dataset.candidateCount}`;
+          actions.insertBefore(linkBtn, actions.firstChild);
+        }
+      }
+    }
+
+    function clearLinkOverride(row) {
+      delete row.dataset.linkPayeeId;
+      delete row.dataset.linkPayeeName;
+      updateLinkOverrideUi(row);
+    }
+
     async function linkCandidates(row) {
       const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
       if (!keys.length) {
         toast("No candidate groups to link", true);
         return;
       }
-      const payeeId = row.dataset.payeeId;
+      const target = linkTarget(row);
+      if (!target.payeeId && !(target.payeeName || "").trim()) {
+        toast("Pick a payee to link as (suggestion or nearby override)", true);
+        return;
+      }
       const body = {
         group_keys: keys,
         apply: false,
-        payee_name: row.dataset.payeeName || null,
+        payee_name: target.payeeName || null,
         ...linkDateRange(),
       };
       try {
-        const url = payeeId
-          ? `/api/rules/${payeeId}/link-candidates`
+        const url = target.payeeId
+          ? `/api/rules/${target.payeeId}/link-candidates`
           : "/api/rules/link-candidates";
         const result = await api(url, { method: "POST", body: JSON.stringify(body) });
-        toast(`Linked ${result.linked}`);
+        const asName = result.payee_name || target.payeeName || "";
+        toast(
+          target.isOverride
+            ? `Linked ${result.linked} as ${asName}`
+            : `Linked ${result.linked}`
+        );
         window.location.reload();
       } catch (err) {
         toast(err.message || "Link failed", true);
@@ -734,9 +806,12 @@
       popoverDownloadUrl = "";
     }
 
+    let nearbyTargetRow = null;
+
     async function openNearbyPayees(row) {
       const name = (row.dataset.payeeName || "").trim();
       if (!name) return;
+      nearbyTargetRow = row;
       const pop = document.getElementById("nearby-popover");
       const list = document.getElementById("nearby-popover-list");
       const title = document.getElementById("nearby-popover-title");
@@ -755,15 +830,28 @@
           const after = items.filter((i) => i.position === "after").length;
           const exact = items.some((i) => i.is_exact);
           sub.textContent = exact
-            ? `${before} before · exact match · ${after} after · uses all-time (2019→today)`
-            : `${before} before · ${after} after · uses all-time (2019→today)`;
-          list.innerHTML = items.map((i) => `
-            <tr class="${i.is_exact ? "is-exact-payee" : ""}">
+            ? `${before} before · exact match · ${after} after · uses all-time (2019→today) · pick one to link as`
+            : `${before} before · ${after} after · uses all-time (2019→today) · pick one to link as`;
+          const current = linkTarget(row);
+          list.innerHTML = items.map((i) => {
+            const selected =
+              current.isOverride &&
+              String(current.payeeId || "") === String(i.id);
+            return `
+            <tr class="${i.is_exact ? "is-exact-payee" : ""}${selected ? " is-link-override" : ""}">
               <td class="matches-col-payee">${escapeHtml(i.canonical_name)}${i.is_exact ? " <span class=\"pill is-on\">exact</span>" : ""}</td>
               <td class="matches-col-uses">${Number(i.use_count || 0).toLocaleString()}</td>
               <td class="matches-col-latest">${escapeHtml(i.latest_use || "—")}</td>
-            </tr>
-          `).join("");
+              <td class="matches-col-action">
+                <button
+                  type="button"
+                  class="btn-link btn-use-nearby"
+                  data-payee-id="${Number(i.id)}"
+                  data-payee-name="${escapeHtml(i.canonical_name)}"
+                >${selected ? "Selected" : "Use"}</button>
+              </td>
+            </tr>`;
+          }).join("");
         }
         pop.hidden = false;
       } catch (err) {
@@ -773,10 +861,19 @@
 
     function closeNearbyPopover() {
       document.getElementById("nearby-popover").hidden = true;
+      nearbyTargetRow = null;
     }
     document.getElementById("nearby-popover-close")?.addEventListener("click", closeNearbyPopover);
     document.getElementById("nearby-popover")?.addEventListener("click", (e) => {
       if (e.target.id === "nearby-popover") closeNearbyPopover();
+      const useBtn = e.target.closest(".btn-use-nearby");
+      if (!useBtn || !nearbyTargetRow) return;
+      const row = nearbyTargetRow;
+      const payeeId = useBtn.dataset.payeeId;
+      const payeeName = useBtn.dataset.payeeName;
+      setLinkOverride(row, payeeId, payeeName);
+      closeNearbyPopover();
+      toast(`Will link as ${payeeName}`);
     });
 
     async function ignoreRow(row) {
@@ -842,6 +939,8 @@
         closeConfirm(row);
         if (row.classList.contains("is-editing") && !row.querySelector(".edit-payee-name")) closeEditor(row);
         else renderEditor(row);
+      } else if (e.target.closest(".btn-clear-link-override")) {
+        clearLinkOverride(row);
       } else if (e.target.closest(".btn-link-candidates")) {
         linkCandidates(row);
       } else if (e.target.closest(".btn-ignore")) {

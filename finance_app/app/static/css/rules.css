@@ -399,9 +399,33 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.matches-col-action {
+  width: 5.5rem;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.matches-table th.matches-col-action,
+.matches-table td.matches-col-action {
+  text-align: right;
+}
+
 .matches-table tbody tr.is-exact-payee td {
   background: #e8f0ff;
   font-weight: 600;
+}
+
+.matches-table tbody tr.is-link-override td {
+  background: #e6f4ea;
+}
+
+.link-override-note {
+  display: inline;
+  color: var(--text-muted, #4a5a6a);
+}
+
+.link-override-note strong {
+  color: var(--text, #1a2a3a);
 }
 
 .matches-col-text code {
