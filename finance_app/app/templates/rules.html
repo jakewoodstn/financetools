@@ -446,11 +446,12 @@
 
     function renderManualEditor(row) {
       const editor = row.querySelector(".rule-editor");
-      const suggested = row.dataset.payeeName || "";
+      const current = linkTarget(row);
+      const suggested = current.payeeName || row.dataset.payeeName || "";
       const hasCandidates = Number(row.dataset.candidateCount || 0) > 0;
       editor.innerHTML = `
         <p class="rule-detail">
-          Set the clean payee name${hasCandidates ? ", then link the bank text below" : ""}.
+          Set the clean payee name${hasCandidates ? ". Save updates this row; Link applies it to the bank text" : ""}.
         </p>
         <div class="rule-editor-grid">
           <label>Clean payee name
@@ -459,7 +460,8 @@
         </div>
         <div class="rule-actions">
           <button type="button" class="btn-secondary btn-cancel-edit">Cancel</button>
-          <button type="button" class="btn-primary btn-manual-link"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Save &amp; link" : "Nothing to link"}</button>
+          <button type="button" class="btn-secondary btn-manual-save">Save</button>
+          <button type="button" class="btn-primary btn-manual-link"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Link" : "Nothing to link"}</button>
         </div>
       `;
       editor.hidden = false;
@@ -480,6 +482,7 @@
             hits.forEach((h) => {
               const opt = document.createElement("option");
               opt.value = h.canonical_name;
+              opt.dataset.payeeId = h.id;
               dl.appendChild(opt);
             });
           } catch (_) { /* ignore autocomplete errors */ }
@@ -487,12 +490,38 @@
       });
 
       editor.querySelector(".btn-cancel-edit").onclick = () => closeEditor(row);
-      editor.querySelector(".btn-manual-link").onclick = () => saveManualEdit(row);
+      editor.querySelector(".btn-manual-save").onclick = () => saveManualName(row);
+      editor.querySelector(".btn-manual-link").onclick = () => linkManualEdit(row);
     }
 
-    async function saveManualEdit(row) {
+    function manualEditorName(row) {
       const editor = row.querySelector(".rule-editor");
-      const payeeName = (editor.querySelector(".edit-payee-name")?.value || "").trim();
+      return (editor?.querySelector(".edit-payee-name")?.value || "").trim();
+    }
+
+    function resolveManualPayeeId(payeeName) {
+      const dl = document.getElementById("payee-suggestions");
+      if (!dl || !payeeName) return null;
+      const hit = [...dl.querySelectorAll("option")].find(
+        (o) => o.value.toLowerCase() === payeeName.toLowerCase()
+      );
+      return hit?.dataset?.payeeId || null;
+    }
+
+    function saveManualName(row) {
+      const payeeName = manualEditorName(row);
+      if (!payeeName) {
+        toast("Enter a clean payee name", true);
+        return;
+      }
+      const payeeId = resolveManualPayeeId(payeeName);
+      setLinkOverride(row, payeeId, payeeName);
+      closeEditor(row);
+      toast(`Saved as ${payeeName}`);
+    }
+
+    async function linkManualEdit(row) {
+      const payeeName = manualEditorName(row);
       if (!payeeName) {
         toast("Enter a clean payee name", true);
         return;
@@ -502,20 +531,26 @@
         toast("No bank-text groups to link for this row", true);
         return;
       }
+      const payeeId = resolveManualPayeeId(payeeName);
+      setLinkOverride(row, payeeId, payeeName);
       try {
-        const linkResult = await api("/api/rules/link-candidates", {
+        const body = {
+          group_keys: keys,
+          apply: false,
+          payee_name: payeeName,
+          ...linkDateRange(),
+        };
+        const url = payeeId
+          ? `/api/rules/${payeeId}/link-candidates`
+          : "/api/rules/link-candidates";
+        const linkResult = await api(url, {
           method: "POST",
-          body: JSON.stringify({
-            group_keys: keys,
-            payee_name: payeeName,
-            apply: false,
-            ...linkDateRange(),
-          }),
+          body: JSON.stringify(body),
         });
-        toast(`Linked ${linkResult.linked}`);
+        toast(`Linked ${linkResult.linked} as ${linkResult.payee_name || payeeName}`);
         window.location.reload();
       } catch (err) {
-        toast(err.message || "Manual edit failed", true);
+        toast(err.message || "Link failed", true);
       }
     }
 
