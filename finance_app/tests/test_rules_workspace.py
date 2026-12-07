@@ -112,6 +112,58 @@ def test_ignore_and_unignore_recommendation_roundtrip():
             assert rules.list_ignored_recommendation_names(db) == []
 
 
+def test_anti_alias_roundtrip_and_link_skip():
+    from app.services.payee_normalize import anti_alias_fingerprint, payee_fingerprint
+
+    store = {}
+
+    def get_setting(db, key):
+        return store.get(key)
+
+    def set_setting(db, key, value, *, commit=False):
+        store[key] = value
+
+    yulee = "CHECKCARD 1125 PUBLIX #160 YULEE FL XXXXX4663"
+    franklin = "CHECKCARD 0608 PUBLIX #176 FRANKLIN TN XXXXX4663"
+    payee = SimpleNamespace(id=8, canonical_name="Publix")
+    yulee_txn = SimpleNamespace(
+        payee_id=None,
+        description=yulee,
+        bank_orig_description=yulee,
+        orig_description=None,
+        source_external_id="sf-yulee-1",
+    )
+    franklin_txn = SimpleNamespace(
+        payee_id=None,
+        description=franklin,
+        bank_orig_description=franklin,
+        orig_description=None,
+        source_external_id="sf-franklin-1",
+    )
+    db = MagicMock()
+    db.get.return_value = payee
+    db.scalars.return_value.all.return_value = [yulee_txn, franklin_txn]
+    key = f"desc:{payee_fingerprint(franklin)}"
+
+    with patch("app.services.app_settings.get_setting", side_effect=get_setting):
+        with patch("app.services.app_settings.set_setting", side_effect=set_setting):
+            entries = rules.add_anti_alias(db, bank_text=yulee, source_external_id="sf-yulee-1")
+            assert entries[0]["key"] == anti_alias_fingerprint(yulee)
+            assert anti_alias_fingerprint(yulee).lower() in rules.list_anti_alias_keys(db)
+            with patch("app.services.payees._ensure_aliases"):
+                _, linked, _ = rules.link_candidate_groups(
+                    db,
+                    payee_id=8,
+                    group_keys=[key],
+                    apply=False,
+                )
+            assert linked == 1
+            assert yulee_txn.payee_id is None
+            assert franklin_txn.payee_id == 8
+            rules.remove_anti_alias(db, key=anti_alias_fingerprint(yulee))
+            assert rules.list_anti_alias_keys(db) == set()
+
+
 def test_link_candidate_groups_links_matching_keys():
     from app.services.payee_normalize import payee_fingerprint
 
@@ -122,6 +174,7 @@ def test_link_candidate_groups_links_matching_keys():
         description=raw,
         bank_orig_description=raw,
         orig_description=None,
+        source_external_id=None,
     )
     key = f"desc:{payee_fingerprint(raw)}"
     db = MagicMock()
@@ -129,13 +182,15 @@ def test_link_candidate_groups_links_matching_keys():
     db.scalars.return_value.all.return_value = [txn]
 
     with patch("app.services.payees._ensure_aliases"):
-        with patch.object(rules, "apply_rule_to_needs", return_value=4) as apply:
-            out_payee, linked, applied = rules.link_candidate_groups(
-                db,
-                payee_id=8,
-                group_keys=[key],
-                apply=True,
-            )
+        with patch.object(rules, "list_anti_alias_keys", return_value=set()):
+            with patch.object(rules, "list_anti_alias_entries", return_value=[]):
+                with patch.object(rules, "apply_rule_to_needs", return_value=4) as apply:
+                    out_payee, linked, applied = rules.link_candidate_groups(
+                        db,
+                        payee_id=8,
+                        group_keys=[key],
+                        apply=True,
+                    )
     assert out_payee is payee
     assert linked == 1
     assert applied == 4
@@ -190,15 +245,17 @@ def test_link_candidate_groups_respects_timeline_dates():
     db.scalars.return_value.all.return_value = [in_range]
 
     with patch("app.services.payees._ensure_aliases"):
-        with patch.object(rules, "_needs_date_clauses", return_value=[]) as date_clauses:
-            _, linked, _ = rules.link_candidate_groups(
-                db,
-                payee_id=8,
-                group_keys=[key],
-                apply=False,
-                start_date=date(2026, 11, 1),
-                end_date=date(2026, 12, 6),
-            )
+        with patch.object(rules, "list_anti_alias_keys", return_value=set()):
+            with patch.object(rules, "list_anti_alias_entries", return_value=[]):
+                with patch.object(rules, "_needs_date_clauses", return_value=[]) as date_clauses:
+                    _, linked, _ = rules.link_candidate_groups(
+                        db,
+                        payee_id=8,
+                        group_keys=[key],
+                        apply=False,
+                        start_date=date(2026, 11, 1),
+                        end_date=date(2026, 12, 6),
+                    )
     assert linked == 1
     date_clauses.assert_called_once_with(date(2026, 11, 1), date(2026, 12, 6))
     assert in_range.payee_id == 8
@@ -216,22 +273,61 @@ def test_link_candidate_groups_brand_sweep_covers_mask_fragments():
         description=raw,
         bank_orig_description=raw,
         orig_description=None,
+        source_external_id=None,
     )
     db = MagicMock()
     db.get.return_value = payee
     db.scalars.return_value.all.return_value = [txn]
 
     with patch("app.services.payees._ensure_aliases"):
-        _, linked, _ = rules.link_candidate_groups(
-            db,
-            payee_id=8,
-            payee_name="Publix",
-            group_keys=["desc:OTHER"],  # intentional miss on fingerprint
-            apply=False,
-        )
+        with patch.object(rules, "list_anti_alias_keys", return_value=set()):
+            with patch.object(rules, "list_anti_alias_entries", return_value=[]):
+                _, linked, _ = rules.link_candidate_groups(
+                    db,
+                    payee_id=8,
+                    payee_name="Publix",
+                    group_keys=["desc:OTHER"],  # intentional miss on fingerprint
+                    apply=False,
+                )
     assert linked == 1
     assert txn.payee_id == 8
     assert txn.description == "Publix"
+
+
+def test_matches_page_offset_limit():
+    from datetime import date
+    from decimal import Decimal
+
+    txns = []
+    for i in range(5):
+        txns.append(
+            SimpleNamespace(
+                id=i + 1,
+                accounting_date=date(2026, 12, 5 - i),
+                transaction_date=date(2026, 12, 5 - i),
+                amount=Decimal("-1.00"),
+                description=f"PUBLIX #{i}",
+                bank_orig_description=f"PUBLIX #{i} FRANKLIN TN",
+                orig_description=None,
+                external_id=100 + i,
+                source_external_id=None,
+            )
+        )
+    db = MagicMock()
+    with patch.object(rules, "collect_unlinked_groups", return_value={"desc:PUBLIX": txns}):
+        with patch.object(rules, "list_anti_alias_keys", return_value=set()):
+            with patch.object(rules, "list_anti_alias_entries", return_value=[]):
+                page1, total = rules.list_needs_txn_match_lines(
+                    db, group_keys=["desc:PUBLIX"], offset=0, limit=2
+                )
+                page2, total2 = rules.list_needs_txn_match_lines(
+                    db, group_keys=["desc:PUBLIX"], offset=2, limit=2
+                )
+    assert total == total2 == 5
+    assert len(page1) == 2
+    assert len(page2) == 2
+    assert page1[0].bank_text != page2[0].bank_text
+    assert page1[0].anti_alias_key
 
 
 def test_rules_page_smoke_payees_and_manage():

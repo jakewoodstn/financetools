@@ -440,6 +440,41 @@ body {
   text-align: right;
 }
 
+.matches-col-exclude {
+  width: 5.5rem;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.matches-table th.matches-col-exclude,
+.matches-table td.matches-col-exclude {
+  text-align: right;
+}
+
+.matches-table th.matches-col-exclude[hidden] {
+  display: none;
+}
+
+.matches-table tbody tr.is-excluded-match td {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.matches-table tbody tr.is-excluded-match td.matches-col-text code {
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.matches-popover-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 0.5rem;
+}
+
+.matches-popover-actions #matches-popover-save-link {
+  margin-left: auto;
+}
+
 .matches-table tbody tr.is-exact-payee td {
   background: #e8f0ff;
   font-weight: 600;

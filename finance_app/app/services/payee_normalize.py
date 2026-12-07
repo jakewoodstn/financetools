@@ -136,6 +136,32 @@ def payee_fingerprint(raw: str | None) -> str:
     return " ".join(fingerprint_tokens(raw))
 
 
+def anti_alias_fingerprint(raw: str | None) -> str:
+    """Stable exclude-from-alias key for a bank description.
+
+    Like payee_fingerprint, strips card masks / dates / auth ids, but keeps
+    location and short store numbers so "Publix YULEE FL" stays distinct from
+    other Publix dumps that collapse to the same merchant fingerprint.
+    """
+    if not raw:
+        return ""
+    text = str(raw).upper().strip()
+    if not text:
+        return ""
+    text = _CARD_MASK_RE.sub(" ", text)
+    text = _DATE_RE.sub(" ", text)
+    text = _MMDD_TOKEN_RE.sub(" ", text)
+    text = _DIGIT_SEP_RE.sub(" ", text)
+    text = _LONG_DIGITS_RE.sub(" ", text)
+    # Do not strip trailing city/state — that is often why a txn is excluded.
+    text = _NON_ALNUM_RE.sub(" ", text)
+    text = _SPACE_RE.sub(" ", text).strip()
+    tokens = [t for t in text.split(" ") if t and t not in _PREFIX_TOKENS]
+    # Keep short store #s; drop leftover long digit noise only.
+    tokens = [t for t in tokens if not (t.isdigit() and len(t) >= 5)]
+    return " ".join(tokens)
+
+
 def payee_prefix_key(raw: str | None, *, n: int = 3) -> str:
     """First N significant tokens; used only when uniquely mapped in history."""
     tokens = fingerprint_tokens(raw)

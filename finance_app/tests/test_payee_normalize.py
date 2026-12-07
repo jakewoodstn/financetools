@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 from app.services.payee_normalize import (
+    anti_alias_fingerprint,
     fingerprint_tokens,
     looks_like_clean_payee_name,
     normalize_payee_text,
@@ -52,6 +53,21 @@ def test_empty():
     assert payee_fingerprint(None) == ""
     assert payee_fingerprint("   ") == ""
     assert payee_prefix_key("") == ""
+    assert anti_alias_fingerprint(None) == ""
+    assert anti_alias_fingerprint("   ") == ""
+
+
+def test_anti_alias_keeps_location_distinct_from_merchant_fp():
+    """YULEE vacation Publix must not share an exclude key with Franklin Publix."""
+    yulee = "CHECKCARD  1125 PUBLIX #160                                 YULEE        FL XXXXX4663XXXXXXXXXX6647"
+    franklin = "CHECKCARD  0608 PUBLIX #176                                 FRANKLIN     TN XXXXX4663XXXXXXXXXX6720"
+    assert payee_fingerprint(yulee) == payee_fingerprint(franklin) == "PUBLIX"
+    assert anti_alias_fingerprint(yulee) != anti_alias_fingerprint(franklin)
+    assert "YULEE" in anti_alias_fingerprint(yulee)
+    assert "FRANKLIN" in anti_alias_fingerprint(franklin)
+    # Same location + store survives card-mask / date noise across re-import text.
+    yulee_b = "PUBLIX #160 04/25 PURCHASE YULEE FL"
+    assert anti_alias_fingerprint(yulee) == anti_alias_fingerprint(yulee_b)
 
 
 def test_looks_like_clean_payee_name():
