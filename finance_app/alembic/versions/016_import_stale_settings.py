@@ -26,6 +26,8 @@ def upgrade() -> None:
             """
         )
     )
+    # Aggregate SELECT always returns one row (max → NULL on empty table), so
+    # filter with HAVING — EXISTS alone does not prevent a null insert on CI.
     op.execute(
         sa.text(
             """
@@ -35,7 +37,7 @@ def upgrade() -> None:
             WHERE NOT EXISTS (
                 SELECT 1 FROM app_settings WHERE key = 'last_import_at'
             )
-              AND EXISTS (SELECT 1 FROM import_batches)
+            HAVING max(imported_at) IS NOT NULL
             """
         )
     )
