@@ -21,6 +21,8 @@ SOURCE_IMPORT = "import"
 HISTORY_SCAN_LIMIT = 800
 AUTOCOMPLETE_LIMIT = 20
 NEARBY_PAYEE_WINDOW = 5
+# App ledger "all-time" window for nearby-payee usage (not the Payees board filter).
+ALL_TIME_START = date(2019, 1, 1)
 
 
 @dataclass(frozen=True)
@@ -191,18 +193,24 @@ def autocomplete_payees(db: Session, query: str, *, limit: int = AUTOCOMPLETE_LI
 def _payee_usage_stats(
     db: Session, payee_ids: list[int]
 ) -> dict[int, tuple[int, date | None]]:
+    """All-time usage (ALL_TIME_START → today), never the Payees board date window."""
     if not payee_ids:
         return {}
     effective = func.coalesce(
         BankTransaction.accounting_date, BankTransaction.transaction_date
     )
+    today = date.today()
     rows = db.execute(
         select(
             BankTransaction.payee_id,
             func.count(),
             func.max(effective),
         )
-        .where(BankTransaction.payee_id.in_(payee_ids))
+        .where(
+            BankTransaction.payee_id.in_(payee_ids),
+            effective >= ALL_TIME_START,
+            effective <= today,
+        )
         .group_by(BankTransaction.payee_id)
     ).all()
     return {
@@ -222,7 +230,8 @@ def neighboring_payees(
     """Alphabetically nearby payees that already have aliases applied.
 
     Only payees with at least one payee_aliases row are considered — not every
-    ledger payee name. Independent of whether they map to the current bank text.
+    ledger payee name. Usage counts / latest use are all-time (2019-01-01 → today),
+    not the Payees board date filter.
     """
     needle = (name or "").strip()
     if not needle:

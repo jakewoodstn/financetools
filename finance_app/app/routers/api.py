@@ -160,7 +160,10 @@ def nearby_payees(
     after: int = Query(default=5, ge=0, le=20),
     db: Session = Depends(get_db),
 ) -> NeighborPayeesOut:
-    """On-demand alphabetical neighbors around a suggested payee name."""
+    """On-demand alphabetical neighbors around a suggested payee name.
+
+    Usage stats are all-time (2019-01-01 → today), not the Payees board window.
+    """
     rows = payee_service.neighboring_payees(db, name, before=before, after=after)
     return NeighborPayeesOut(
         anchor=name.strip(),

@@ -755,8 +755,8 @@
           const after = items.filter((i) => i.position === "after").length;
           const exact = items.some((i) => i.is_exact);
           sub.textContent = exact
-            ? `${before} before · exact match · ${after} after (aliased payees only)`
-            : `${before} before · ${after} after (aliased payees only)`;
+            ? `${before} before · exact match · ${after} after · uses all-time (2019→today)`
+            : `${before} before · ${after} after · uses all-time (2019→today)`;
           list.innerHTML = items.map((i) => `
             <tr class="${i.is_exact ? "is-exact-payee" : ""}">
               <td class="matches-col-payee">${escapeHtml(i.canonical_name)}${i.is_exact ? " <span class=\"pill is-on\">exact</span>" : ""}</td>
