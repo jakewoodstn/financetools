@@ -665,17 +665,15 @@ def add_anti_alias(
     by_key = {e["key"].lower(): e for e in current}
     existing = by_key.get(resolved.lower())
     if existing is None:
+        # Persist key (+ bank identity when present). Skip full bank_text so
+        # app_settings JSON stays compact as exclusions accumulate.
         entry: dict[str, str] = {"key": resolved}
-        if text:
-            entry["bank_text"] = text
         sid = (source_external_id or "").strip()
         if sid:
             entry["source_external_id"] = sid
         current.append(entry)
         current.sort(key=lambda e: e["key"].lower())
     else:
-        if text and not existing.get("bank_text"):
-            existing["bank_text"] = text
         sid = (source_external_id or "").strip()
         if sid and not existing.get("source_external_id"):
             existing["source_external_id"] = sid

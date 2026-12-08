@@ -149,6 +149,8 @@ def test_anti_alias_roundtrip_and_link_skip():
         with patch("app.services.app_settings.set_setting", side_effect=set_setting):
             entries = rules.add_anti_alias(db, bank_text=yulee, source_external_id="sf-yulee-1")
             assert entries[0]["key"] == anti_alias_fingerprint(yulee)
+            assert entries[0].get("source_external_id") == "sf-yulee-1"
+            assert "bank_text" not in entries[0]
             assert anti_alias_fingerprint(yulee).lower() in rules.list_anti_alias_keys(db)
             with patch("app.services.payees._ensure_aliases"):
                 _, linked, _ = rules.link_candidate_groups(

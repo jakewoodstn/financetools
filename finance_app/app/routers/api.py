@@ -612,6 +612,91 @@ def apply_selected_rules(
     return ApplyRuleResult(updated=updated)
 
 
+def _anti_alias_list_out(entries: list[dict]) -> AntiAliasListOut:
+    return AntiAliasListOut(
+        items=[
+            AntiAliasEntryOut(
+                key=e["key"],
+                bank_text=e.get("bank_text"),
+                source_external_id=e.get("source_external_id"),
+            )
+            for e in entries
+        ]
+    )
+
+
+# Static /rules/... paths must be registered before /rules/{payee_id} so DELETE
+# "anti-aliases" / "ignored" are not captured as payee_id.
+@router.get("/rules/ignored", response_model=IgnoredListOut)
+def list_ignored_recommendations(db: Session = Depends(get_db)) -> IgnoredListOut:
+    return IgnoredListOut(names=rules_service.list_ignored_recommendation_names(db))
+
+
+@router.post("/rules/ignored", response_model=IgnoredListOut)
+def ignore_recommendation(
+    body: IgnoreRequest,
+    db: Session = Depends(get_db),
+) -> IgnoredListOut:
+    try:
+        names = rules_service.ignore_recommendation(db, body.payee_name, commit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IgnoredListOut(names=names)
+
+
+@router.delete("/rules/ignored", response_model=IgnoredListOut)
+def unignore_recommendation(
+    payee_name: str = Query(min_length=1),
+    db: Session = Depends(get_db),
+) -> IgnoredListOut:
+    try:
+        names = rules_service.unignore_recommendation(db, payee_name, commit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IgnoredListOut(names=names)
+
+
+@router.get("/rules/anti-aliases", response_model=AntiAliasListOut)
+def list_anti_aliases(db: Session = Depends(get_db)) -> AntiAliasListOut:
+    return _anti_alias_list_out(rules_service.list_anti_alias_entries(db))
+
+
+@router.post("/rules/anti-aliases", response_model=AntiAliasListOut)
+def add_anti_alias(
+    body: AntiAliasRequest,
+    db: Session = Depends(get_db),
+) -> AntiAliasListOut:
+    try:
+        entries = rules_service.add_anti_alias(
+            db,
+            key=body.key,
+            bank_text=body.bank_text,
+            source_external_id=body.source_external_id,
+            commit=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _anti_alias_list_out(entries)
+
+
+@router.delete("/rules/anti-aliases", response_model=AntiAliasListOut)
+def remove_anti_alias(
+    db: Session = Depends(get_db),
+    key: str | None = Query(default=None),
+    bank_text: str | None = Query(default=None),
+) -> AntiAliasListOut:
+    try:
+        entries = rules_service.remove_anti_alias(
+            db,
+            key=key,
+            bank_text=bank_text,
+            commit=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _anti_alias_list_out(entries)
+
+
 @router.delete("/rules/{payee_id}", response_model=ApplyRuleResult)
 def delete_payee_rule(
     payee_id: int,
@@ -825,84 +910,3 @@ def download_rule_matches_csv(
     )
 
 
-@router.get("/rules/ignored", response_model=IgnoredListOut)
-def list_ignored_recommendations(db: Session = Depends(get_db)) -> IgnoredListOut:
-    return IgnoredListOut(names=rules_service.list_ignored_recommendation_names(db))
-
-
-@router.post("/rules/ignored", response_model=IgnoredListOut)
-def ignore_recommendation(
-    body: IgnoreRequest,
-    db: Session = Depends(get_db),
-) -> IgnoredListOut:
-    try:
-        names = rules_service.ignore_recommendation(db, body.payee_name, commit=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return IgnoredListOut(names=names)
-
-
-@router.delete("/rules/ignored", response_model=IgnoredListOut)
-def unignore_recommendation(
-    payee_name: str = Query(min_length=1),
-    db: Session = Depends(get_db),
-) -> IgnoredListOut:
-    try:
-        names = rules_service.unignore_recommendation(db, payee_name, commit=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return IgnoredListOut(names=names)
-
-
-def _anti_alias_list_out(entries: list[dict]) -> AntiAliasListOut:
-    return AntiAliasListOut(
-        items=[
-            AntiAliasEntryOut(
-                key=e["key"],
-                bank_text=e.get("bank_text"),
-                source_external_id=e.get("source_external_id"),
-            )
-            for e in entries
-        ]
-    )
-
-
-@router.get("/rules/anti-aliases", response_model=AntiAliasListOut)
-def list_anti_aliases(db: Session = Depends(get_db)) -> AntiAliasListOut:
-    return _anti_alias_list_out(rules_service.list_anti_alias_entries(db))
-
-
-@router.post("/rules/anti-aliases", response_model=AntiAliasListOut)
-def add_anti_alias(
-    body: AntiAliasRequest,
-    db: Session = Depends(get_db),
-) -> AntiAliasListOut:
-    try:
-        entries = rules_service.add_anti_alias(
-            db,
-            key=body.key,
-            bank_text=body.bank_text,
-            source_external_id=body.source_external_id,
-            commit=True,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _anti_alias_list_out(entries)
-
-
-@router.delete("/rules/anti-aliases", response_model=AntiAliasListOut)
-def remove_anti_alias(
-    db: Session = Depends(get_db),
-    key: str | None = Query(default=None),
-    bank_text: str | None = Query(default=None),
-) -> AntiAliasListOut:
-    try:
-        entries = rules_service.remove_anti_alias(
-            db,
-            key=key,
-            bank_text=bank_text,
-            commit=True,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _anti_alias_list_out(entries)

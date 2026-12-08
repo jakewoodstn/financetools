@@ -289,4 +289,5 @@ class AppSetting(Base):
     __tablename__ = "app_settings"
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
-    value: Mapped[str] = mapped_column(String(255))
+    # Text: JSON lists (anti-aliases, bookmarks) outgrow VARCHAR(255).
+    value: Mapped[str] = mapped_column(Text)
