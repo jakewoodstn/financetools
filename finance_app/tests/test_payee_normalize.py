@@ -8,20 +8,31 @@ from app.services.payee_normalize import (
     payee_fingerprint,
     payee_prefix_key,
     strip_checkcard_mmdd_prefix,
+    strip_nearby_search_prefixes,
 )
 
 
-def test_strip_checkcard_mmdd_prefix_for_nearby():
+def test_strip_nearby_search_prefixes():
     raw = "CHECKCARD  1125 PUBLIX #160                                 YULEE        FL"
-    assert strip_checkcard_mmdd_prefix(raw) == (
+    assert strip_nearby_search_prefixes(raw) == (
         "PUBLIX #160                                 YULEE        FL"
     )
-    assert strip_checkcard_mmdd_prefix("CHKCARD 0608 AMAZON MKTPLACE") == "AMAZON MKTPLACE"
-    # Slash dates / no MMDD — leave alone (Nearby only strips bare MMDD).
-    assert strip_checkcard_mmdd_prefix("CHECKCARD 07/08 AMAZON") == "CHECKCARD 07/08 AMAZON"
-    assert strip_checkcard_mmdd_prefix("CHECKCARD AMAZON") == "CHECKCARD AMAZON"
-    assert strip_checkcard_mmdd_prefix("Publix") == "Publix"
-    assert strip_checkcard_mmdd_prefix("CHECKCARD 9999 NOPE") == "CHECKCARD 9999 NOPE"
+    assert strip_nearby_search_prefixes("CHKCARD 0608 AMAZON MKTPLACE") == "AMAZON MKTPLACE"
+    assert strip_nearby_search_prefixes("SQ *CALYPSO CAFE 08/02 PURCHASE NASHVILLE TN") == (
+        "CALYPSO CAFE 08/02 PURCHASE NASHVILLE TN"
+    )
+    assert strip_nearby_search_prefixes("ICP*SafeSplash SwimLabs 01/25 PURCHASE TN") == (
+        "SafeSplash SwimLabs 01/25 PURCHASE TN"
+    )
+    assert strip_nearby_search_prefixes("SQ*Coffee Cake Guys") == "Coffee Cake Guys"
+    assert strip_nearby_search_prefixes("ICP *SafeSplash") == "SafeSplash"
+    # Slash dates / no MMDD — leave CHECKCARD alone (only bare MMDD).
+    assert strip_nearby_search_prefixes("CHECKCARD 07/08 AMAZON") == "CHECKCARD 07/08 AMAZON"
+    assert strip_nearby_search_prefixes("CHECKCARD AMAZON") == "CHECKCARD AMAZON"
+    assert strip_nearby_search_prefixes("Publix") == "Publix"
+    assert strip_nearby_search_prefixes("CHECKCARD 9999 NOPE") == "CHECKCARD 9999 NOPE"
+    # Alias kept for older call sites / tests.
+    assert strip_checkcard_mmdd_prefix("SQ *DAFU SAUCES LLC") == "DAFU SAUCES LLC"
 
 
 def test_strips_checkcard_dates_and_ids():

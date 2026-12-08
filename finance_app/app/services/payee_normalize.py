@@ -47,10 +47,15 @@ _CARD_MASK_RE = re.compile(
 _MMDD_TOKEN_RE = re.compile(
     r"\b(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"
 )
-# Leading "CHECKCARD MMDD" (or CHKCARD) — strip before Nearby ±N search so
-# neighbors are alphabetical around the merchant, not the channel prefix.
+# Leading channel prefixes stripped before Nearby ±N search so neighbors are
+# alphabetical around the merchant, not Square / Instant Connect / CHECKCARD noise.
 _CHECKCARD_MMDD_PREFIX_RE = re.compile(
     r"^(?:CHECKCARD|CHKCARD)\s+(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b\s*",
+    re.IGNORECASE,
+)
+# Square "SQ *MERCHANT…" and Instant Connect "ICP*Merchant…" (optional spaces).
+_SQ_ICP_PREFIX_RE = re.compile(
+    r"^(?:SQ|ICP)\s*\*\s*",
     re.IGNORECASE,
 )
 # Long digit runs: auth / ref / txn ids (keep short nums like store #12 via len).
@@ -107,19 +112,32 @@ _MAX_CLEAN_TOKEN_COUNT = 4
 _MAX_CLEAN_RAW_WORDS = 5
 
 
-def strip_checkcard_mmdd_prefix(raw: str | None) -> str:
-    """Remove a leading CHECKCARD/CHKCARD + MMDD date token if present.
+def strip_nearby_search_prefixes(raw: str | None) -> str:
+    """Strip leading channel prefixes before Nearby ±N payee search.
 
-    Used by Nearby payee search so ±N neighbors are ranked on the merchant
-    portion (e.g. ``CHECKCARD 1125 PUBLIX #160…`` → ``PUBLIX #160…``). Leaves
-    other prefixes alone; returns the original trimmed text when the pattern
-    does not match or stripping would empty the string.
+    Removes, when present at the start of the string:
+    - ``CHECKCARD``/``CHKCARD`` + bare ``MMDD`` (e.g. ``1125``)
+    - ``SQ*`` / ``SQ *`` (Square)
+    - ``ICP*`` / ``ICP *`` (Instant Connect)
+
+    Example: ``CHECKCARD 1125 PUBLIX #160…`` → ``PUBLIX #160…``;
+    ``SQ *CALYPSO CAFE…`` → ``CALYPSO CAFE…``;
+    ``ICP*SafeSplash…`` → ``SafeSplash…``.
+
+    Returns the original trimmed text when nothing matches or stripping would
+    empty the string. Prefixes are applied in order (CHECKCARD, then SQ/ICP).
     """
     text = str(raw or "").strip()
     if not text:
         return ""
     stripped = _CHECKCARD_MMDD_PREFIX_RE.sub("", text, count=1).strip()
+    stripped = _SQ_ICP_PREFIX_RE.sub("", stripped or text, count=1).strip()
     return stripped or text
+
+
+def strip_checkcard_mmdd_prefix(raw: str | None) -> str:
+    """Alias for :func:`strip_nearby_search_prefixes` (Nearby needle prep)."""
+    return strip_nearby_search_prefixes(raw)
 
 
 def normalize_payee_text(raw: str | None) -> str:

@@ -105,7 +105,7 @@ def test_neighboring_payees_only_aliased_and_ordered():
     assert rows[3].position == "after"
 
 
-def test_neighboring_payees_strips_checkcard_mmdd_before_search():
+def test_neighboring_payees_strips_nearby_prefixes_before_search():
     from unittest.mock import MagicMock, patch
 
     from app.services import payees as payee_service
@@ -113,11 +113,16 @@ def test_neighboring_payees_strips_checkcard_mmdd_before_search():
     db = MagicMock()
     db.execute.return_value.all.return_value = []
     db.execute.return_value.first.return_value = None
-    raw = "CHECKCARD 1125 PUBLIX #160 YULEE FL"
-    with patch.object(
-        payee_service,
-        "strip_checkcard_mmdd_prefix",
-        return_value="PUBLIX #160 YULEE FL",
-    ) as strip_fn:
-        payee_service.neighboring_payees(db, raw, before=1, after=1)
-        strip_fn.assert_called_once_with(raw)
+    cases = [
+        ("CHECKCARD 1125 PUBLIX #160 YULEE FL", "PUBLIX #160 YULEE FL"),
+        ("SQ *CALYPSO CAFE", "CALYPSO CAFE"),
+        ("ICP*SafeSplash SwimLabs", "SafeSplash SwimLabs"),
+    ]
+    for raw, needle in cases:
+        with patch.object(
+            payee_service,
+            "strip_nearby_search_prefixes",
+            return_value=needle,
+        ) as strip_fn:
+            payee_service.neighboring_payees(db, raw, before=1, after=1)
+            strip_fn.assert_called_once_with(raw)
