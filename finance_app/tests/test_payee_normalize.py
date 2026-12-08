@@ -7,7 +7,21 @@ from app.services.payee_normalize import (
     normalize_payee_text,
     payee_fingerprint,
     payee_prefix_key,
+    strip_checkcard_mmdd_prefix,
 )
+
+
+def test_strip_checkcard_mmdd_prefix_for_nearby():
+    raw = "CHECKCARD  1125 PUBLIX #160                                 YULEE        FL"
+    assert strip_checkcard_mmdd_prefix(raw) == (
+        "PUBLIX #160                                 YULEE        FL"
+    )
+    assert strip_checkcard_mmdd_prefix("CHKCARD 0608 AMAZON MKTPLACE") == "AMAZON MKTPLACE"
+    # Slash dates / no MMDD — leave alone (Nearby only strips bare MMDD).
+    assert strip_checkcard_mmdd_prefix("CHECKCARD 07/08 AMAZON") == "CHECKCARD 07/08 AMAZON"
+    assert strip_checkcard_mmdd_prefix("CHECKCARD AMAZON") == "CHECKCARD AMAZON"
+    assert strip_checkcard_mmdd_prefix("Publix") == "Publix"
+    assert strip_checkcard_mmdd_prefix("CHECKCARD 9999 NOPE") == "CHECKCARD 9999 NOPE"
 
 
 def test_strips_checkcard_dates_and_ids():

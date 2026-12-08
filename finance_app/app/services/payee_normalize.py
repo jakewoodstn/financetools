@@ -47,6 +47,12 @@ _CARD_MASK_RE = re.compile(
 _MMDD_TOKEN_RE = re.compile(
     r"\b(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b"
 )
+# Leading "CHECKCARD MMDD" (or CHKCARD) — strip before Nearby ±N search so
+# neighbors are alphabetical around the merchant, not the channel prefix.
+_CHECKCARD_MMDD_PREFIX_RE = re.compile(
+    r"^(?:CHECKCARD|CHKCARD)\s+(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b\s*",
+    re.IGNORECASE,
+)
 # Long digit runs: auth / ref / txn ids (keep short nums like store #12 via len).
 _LONG_DIGITS_RE = re.compile(r"\b\d{5,}\b")
 _DIGIT_SEP_RE = re.compile(r"\b\d{3,}[- ]\d{2,}\b")
@@ -99,6 +105,21 @@ _TRAILING_STATE_RE = re.compile(r"\b[A-Z]{2}\s*$", re.IGNORECASE)
 _MAX_CLEAN_NAME_LEN = 80
 _MAX_CLEAN_TOKEN_COUNT = 4
 _MAX_CLEAN_RAW_WORDS = 5
+
+
+def strip_checkcard_mmdd_prefix(raw: str | None) -> str:
+    """Remove a leading CHECKCARD/CHKCARD + MMDD date token if present.
+
+    Used by Nearby payee search so ±N neighbors are ranked on the merchant
+    portion (e.g. ``CHECKCARD 1125 PUBLIX #160…`` → ``PUBLIX #160…``). Leaves
+    other prefixes alone; returns the original trimmed text when the pattern
+    does not match or stripping would empty the string.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    stripped = _CHECKCARD_MMDD_PREFIX_RE.sub("", text, count=1).strip()
+    return stripped or text
 
 
 def normalize_payee_text(raw: str | None) -> str:

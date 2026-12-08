@@ -62,6 +62,7 @@ from app.services import classification_rules as rules_service
 from app.services import payees as payee_service
 from app.services import splits as split_service
 from app.services import transactions as txn_service
+from app.services.payee_normalize import strip_checkcard_mmdd_prefix
 from app.services.splits import SplitBalanceError
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -166,10 +167,12 @@ def nearby_payees(
     """On-demand alphabetical neighbors around a suggested payee name.
 
     Usage stats are all-time (2019-01-01 → today), not the Payees board window.
+    Leading CHECKCARD/CHKCARD + MMDD is stripped from the anchor/needle.
     """
+    anchor = strip_checkcard_mmdd_prefix(name)
     rows = payee_service.neighboring_payees(db, name, before=before, after=after)
     return NeighborPayeesOut(
-        anchor=name.strip(),
+        anchor=anchor,
         items=[
             NeighborPayeeOut(
                 id=r.id,
