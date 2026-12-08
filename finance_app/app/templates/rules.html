@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mappings</title>
-  <link rel="stylesheet" href="/static/css/rules.css?v=payees-sections-1">
+  <link rel="stylesheet" href="/static/css/rules.css?v=payee-anti-alias-1">
   <link rel="stylesheet" href="/static/css/theme.css">
   <link rel="stylesheet" href="/static/css/account_colors.css">
 </head>
@@ -300,13 +300,16 @@
               <th class="matches-col-date">Date</th>
               <th class="matches-col-amount">Amount</th>
               <th class="matches-col-text">Bank text</th>
+              <th class="matches-col-exclude" id="matches-popover-exclude-head">Exclude</th>
             </tr>
           </thead>
           <tbody id="matches-popover-list"></tbody>
         </table>
       </div>
-      <div class="rule-actions">
+      <div class="rule-actions matches-popover-actions">
         <button type="button" class="btn-secondary" id="matches-popover-download">Download CSV</button>
+        <button type="button" class="btn-secondary" id="matches-popover-more" hidden>Load more</button>
+        <button type="button" class="btn-primary" id="matches-popover-save-link" hidden>Save and Link</button>
       </div>
     </div>
   </div>
@@ -452,7 +455,7 @@
       const hasCandidates = Number(row.dataset.candidateCount || 0) > 0;
       editor.innerHTML = `
         <p class="rule-detail">
-          Set the clean payee name${hasCandidates ? ". Save updates this row; Link applies it to the bank text" : ""}.
+          Set the clean payee name${hasCandidates ? ", then review matches to exclude any before Save and Link" : ""}.
         </p>
         <div class="rule-editor-grid">
           <label>Clean payee name
@@ -461,8 +464,7 @@
         </div>
         <div class="rule-actions">
           <button type="button" class="btn-secondary btn-cancel-edit">Cancel</button>
-          <button type="button" class="btn-secondary btn-manual-save">Save</button>
-          <button type="button" class="btn-primary btn-manual-link"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Link" : "Nothing to link"}</button>
+          <button type="button" class="btn-primary btn-manual-review"${hasCandidates ? "" : " disabled"}>${hasCandidates ? "Review &amp; link" : "Nothing to link"}</button>
         </div>
       `;
       editor.hidden = false;
@@ -491,8 +493,7 @@
       });
 
       editor.querySelector(".btn-cancel-edit").onclick = () => closeEditor(row);
-      editor.querySelector(".btn-manual-save").onclick = () => saveManualName(row);
-      editor.querySelector(".btn-manual-link").onclick = () => linkManualEdit(row);
+      editor.querySelector(".btn-manual-review").onclick = () => reviewManualEdit(row);
     }
 
     function manualEditorName(row) {
@@ -509,7 +510,7 @@
       return hit?.dataset?.payeeId || null;
     }
 
-    function saveManualName(row) {
+    function reviewManualEdit(row) {
       const payeeName = manualEditorName(row);
       if (!payeeName) {
         toast("Enter a clean payee name", true);
@@ -518,41 +519,7 @@
       const payeeId = resolveManualPayeeId(payeeName);
       setLinkOverride(row, payeeId, payeeName);
       closeEditor(row);
-      toast(`Saved as ${payeeName}`);
-    }
-
-    async function linkManualEdit(row) {
-      const payeeName = manualEditorName(row);
-      if (!payeeName) {
-        toast("Enter a clean payee name", true);
-        return;
-      }
-      const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
-      if (!keys.length) {
-        toast("No bank-text groups to link for this row", true);
-        return;
-      }
-      const payeeId = resolveManualPayeeId(payeeName);
-      setLinkOverride(row, payeeId, payeeName);
-      try {
-        const body = {
-          group_keys: keys,
-          apply: false,
-          payee_name: payeeName,
-          ...linkDateRange(),
-        };
-        const url = payeeId
-          ? `/api/rules/${payeeId}/link-candidates`
-          : "/api/rules/link-candidates";
-        const linkResult = await api(url, {
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-        toast(`Linked ${linkResult.linked} as ${linkResult.payee_name || payeeName}`);
-        window.location.reload();
-      } catch (err) {
-        toast(err.message || "Link failed", true);
-      }
+      openMatchesPopover(row, "candidates");
     }
 
     function linkDateRange() {
@@ -678,7 +645,7 @@
       }
     }
 
-    async function linkCandidates(row) {
+    async function linkCandidates(row, { fromPopover = false } = {}) {
       const keys = (row.dataset.candidateKeys || "").split("|").map(s => s.trim()).filter(Boolean);
       if (!keys.length) {
         toast("No candidate groups to link", true);
@@ -701,15 +668,23 @@
           : "/api/rules/link-candidates";
         const result = await api(url, { method: "POST", body: JSON.stringify(body) });
         const asName = result.payee_name || target.payeeName || "";
+        const verb = fromPopover ? "Saved and linked" : "Linked";
         toast(
           target.isOverride
-            ? `Linked ${result.linked} as ${asName}`
-            : `Linked ${result.linked}`
+            ? `${verb} ${result.linked} as ${asName}`
+            : `${verb} ${result.linked}`
         );
+        if (fromPopover) closeMatchesPopover();
         window.location.reload();
       } catch (err) {
-        toast(err.message || "Link failed", true);
+        toast(err.message || (fromPopover ? "Save and Link failed" : "Link failed"), true);
       }
+    }
+
+    async function saveAndLinkFromPopover() {
+      const state = matchesPopoverState;
+      if (!state.row || state.kind !== "candidates") return;
+      await linkCandidates(state.row, { fromPopover: true });
     }
 
     function confirmDelete(row) {
@@ -736,13 +711,25 @@
     }
 
     let popoverDownloadUrl = "";
+    const matchesPopoverState = {
+      row: null,
+      kind: null,
+      offset: 0,
+      total: 0,
+      loaded: 0,
+      queryBase: "",
+    };
 
-    function matchesQuery(row, kind) {
+    function matchesQuery(row, kind, { offset = 0, limit = POPOVER_MAX } = {}) {
       const params = new URLSearchParams({ kind });
-      if (row.dataset.payeeId) params.set("payee_id", row.dataset.payeeId);
-      if (row.dataset.payeeName) params.set("payee_name", row.dataset.payeeName);
+      const target = kind === "candidates" ? linkTarget(row) : {
+        payeeId: row.dataset.payeeId,
+        payeeName: row.dataset.payeeName,
+      };
+      if (target.payeeId) params.set("payee_id", target.payeeId);
+      if (target.payeeName) params.set("payee_name", target.payeeName);
       const keys = row.dataset.candidateKeys || "";
-      if (kind === "candidates" && keys) {
+      if ((kind === "candidates" || kind === "needs") && keys) {
         params.set("group_keys", keys);
       }
       const startEl = document.getElementById("filter-start");
@@ -751,6 +738,8 @@
       const end = (endEl && endEl.value) || END_DATE;
       if (start) params.set("start", start);
       if (end) params.set("end", end);
+      if (offset) params.set("offset", String(offset));
+      if (limit != null) params.set("limit", String(limit));
       return params.toString();
     }
 
@@ -802,36 +791,95 @@
       window.location.href = `/api/rules/matches.csv?${matchesQuery(row, kind)}`;
     }
 
-    async function openMatchesPopover(row, kind) {
-      const pop = document.getElementById("matches-popover");
-      const list = document.getElementById("matches-popover-list");
+    function matchRowHtml(r, { allowExclude }) {
+      const excluded = !!r.excluded;
+      const key = r.anti_alias_key || "";
+      const excludeCell = allowExclude
+        ? `<td class="matches-col-exclude">
+            <button
+              type="button"
+              class="btn-link ${excluded ? "btn-include-match" : "btn-exclude-match"}"
+              data-anti-alias-key="${escapeHtml(key)}"
+              data-bank-text="${escapeHtml(r.bank_text || "")}"
+              data-source-external-id="${escapeHtml(r.source_external_id || "")}"
+            >${excluded ? "Include" : "Exclude"}</button>
+          </td>`
+        : `<td class="matches-col-exclude"></td>`;
+      return `
+        <tr class="${excluded ? "is-excluded-match" : ""}">
+          <td class="matches-col-date">${escapeHtml(r.date || "")}</td>
+          <td class="matches-col-amount">${escapeHtml(r.amount || "")}</td>
+          <td class="matches-col-text"><code>${escapeHtml(r.bank_text || "")}</code></td>
+          ${excludeCell}
+        </tr>`;
+    }
+
+    function updateMatchesPopoverChrome(data, { append }) {
       const title = document.getElementById("matches-popover-title");
       const sub = document.getElementById("matches-popover-sub");
+      const moreBtn = document.getElementById("matches-popover-more");
+      const saveLinkBtn = document.getElementById("matches-popover-save-link");
+      const excludeHead = document.getElementById("matches-popover-exclude-head");
+      const kind = matchesPopoverState.kind;
+      const total = data.txn_count || data.count || 0;
+      const loaded = matchesPopoverState.loaded;
+      const excludedOnPage = (data.rows || []).filter((r) => r.excluded).length;
+      if (kind === "mapped") {
+        title.textContent = `Already mapped — ${data.payee_name}`;
+      } else if (kind === "needs") {
+        title.textContent = `Uncategorized — ${data.payee_name}`;
+      } else {
+        title.textContent = `To link — ${data.payee_name}`;
+      }
+      if (total === 0) {
+        sub.textContent = "No transactions in this date window";
+      } else if (loaded < total) {
+        sub.textContent = `Showing ${loaded} of ${total} in date window${kind === "candidates" ? " · Exclude keeps a txn out of Save and Link" : ""}`;
+      } else {
+        sub.textContent = `${total} transaction${total === 1 ? "" : "s"} in date window`;
+      }
+      if (kind === "candidates" && excludedOnPage && append === false) {
+        /* keep subtitle focused on paging; exclusions show per-row */
+      }
+      moreBtn.hidden = !data.has_more;
+      moreBtn.textContent = data.has_more ? `Load more (${total - loaded} left)` : "Load more";
+      saveLinkBtn.hidden = kind !== "candidates";
+      excludeHead.hidden = kind !== "candidates";
+      excludeHead.textContent = kind === "candidates" ? "Exclude" : "";
+    }
+
+    async function fetchMatchesPage({ append }) {
+      const { row, kind, offset, queryBase } = matchesPopoverState;
+      if (!row || !kind) return;
+      const q = matchesQuery(row, kind, { offset, limit: POPOVER_MAX });
+      const data = await api(`/api/rules/matches?${q}`);
+      const list = document.getElementById("matches-popover-list");
+      const rows = data.rows || [];
+      const allowExclude = kind === "candidates";
+      const html = rows.map((r) => matchRowHtml(r, { allowExclude })).join("");
+      if (append) list.insertAdjacentHTML("beforeend", html);
+      else list.innerHTML = html || `<tr><td colspan="4" class="hint">No matches</td></tr>`;
+      matchesPopoverState.total = data.txn_count || data.count || 0;
+      matchesPopoverState.loaded = (append ? matchesPopoverState.loaded : 0) + rows.length;
+      matchesPopoverState.offset = matchesPopoverState.loaded;
+      matchesPopoverState.queryBase = queryBase || q;
+      updateMatchesPopoverChrome(data, { append });
+      return data;
+    }
+
+    async function openMatchesPopover(row, kind) {
+      const pop = document.getElementById("matches-popover");
+      matchesPopoverState.row = row;
+      matchesPopoverState.kind = kind;
+      matchesPopoverState.offset = 0;
+      matchesPopoverState.total = 0;
+      matchesPopoverState.loaded = 0;
       try {
-        const data = await api(`/api/rules/matches?${matchesQuery(row, kind)}`);
-        const total = data.txn_count || data.count || 0;
-        const shown = data.shown || (data.rows || []).length;
-        if (kind === "mapped") {
-          title.textContent = `Already mapped — ${data.payee_name}`;
-        } else if (kind === "needs") {
-          title.textContent = `Uncategorized — ${data.payee_name}`;
-        } else {
-          title.textContent = `To link — ${data.payee_name}`;
-        }
-        if (total > shown) {
-          sub.textContent = `Showing first ${shown} of ${total} — download CSV for the rest`;
-        } else {
-          sub.textContent = `${total} transaction${total === 1 ? "" : "s"}`;
-        }
-        const rows = data.rows || [];
-        list.innerHTML = rows.map((r) => `
-          <tr>
-            <td class="matches-col-date">${escapeHtml(r.date || "")}</td>
-            <td class="matches-col-amount">${escapeHtml(r.amount || "")}</td>
-            <td class="matches-col-text"><code>${escapeHtml(r.bank_text || "")}</code></td>
-          </tr>
-        `).join("");
-        popoverDownloadUrl = `/api/rules/matches.csv?${matchesQuery(row, kind)}`;
+        await fetchMatchesPage({ append: false });
+        const csvParams = new URLSearchParams(matchesQuery(row, kind, { offset: 0, limit: null }));
+        csvParams.delete("offset");
+        csvParams.delete("limit");
+        popoverDownloadUrl = `/api/rules/matches.csv?${csvParams.toString()}`;
         pop.hidden = false;
       } catch (err) {
         toast(err.message || "Could not load matches", true);
@@ -842,6 +890,51 @@
       const pop = document.getElementById("matches-popover");
       pop.hidden = true;
       popoverDownloadUrl = "";
+      matchesPopoverState.row = null;
+      matchesPopoverState.kind = null;
+      matchesPopoverState.offset = 0;
+      matchesPopoverState.total = 0;
+      matchesPopoverState.loaded = 0;
+    }
+
+    async function toggleMatchExclusion(btn) {
+      const key = (btn.dataset.antiAliasKey || "").trim();
+      const bankText = (btn.dataset.bankText || "").trim();
+      const sourceExternalId = (btn.dataset.sourceExternalId || "").trim();
+      if (!key && !bankText) {
+        toast("Missing exclude key for this transaction", true);
+        return;
+      }
+      const excluding = btn.classList.contains("btn-exclude-match");
+      try {
+        if (excluding) {
+          await api("/api/rules/anti-aliases", {
+            method: "POST",
+            body: JSON.stringify({
+              key: key || null,
+              bank_text: bankText || null,
+              source_external_id: sourceExternalId || null,
+            }),
+          });
+        } else {
+          const params = new URLSearchParams();
+          if (key) params.set("key", key);
+          else if (bankText) params.set("bank_text", bankText);
+          await api(`/api/rules/anti-aliases?${params.toString()}`, { method: "DELETE" });
+        }
+        // Refresh loaded pages so zebra + Include labels stay accurate.
+        const loaded = matchesPopoverState.loaded;
+        matchesPopoverState.offset = 0;
+        matchesPopoverState.loaded = 0;
+        const first = await fetchMatchesPage({ append: false });
+        // Re-fetch subsequent pages already viewed.
+        while (matchesPopoverState.loaded < loaded && first && matchesPopoverState.loaded < matchesPopoverState.total) {
+          await fetchMatchesPage({ append: true });
+        }
+        toast(excluding ? "Excluded from payee linking" : "Included for payee linking");
+      } catch (err) {
+        toast(err.message || "Could not update exclusion", true);
+      }
     }
 
     let nearbyTargetRow = null;
@@ -944,9 +1037,24 @@
     document.getElementById("matches-popover-close")?.addEventListener("click", closeMatchesPopover);
     document.getElementById("matches-popover")?.addEventListener("click", (e) => {
       if (e.target.id === "matches-popover") closeMatchesPopover();
+      const excludeBtn = e.target.closest(".btn-exclude-match, .btn-include-match");
+      if (excludeBtn) {
+        toggleMatchExclusion(excludeBtn);
+        return;
+      }
     });
     document.getElementById("matches-popover-download")?.addEventListener("click", () => {
       if (popoverDownloadUrl) window.location.href = popoverDownloadUrl;
+    });
+    document.getElementById("matches-popover-more")?.addEventListener("click", async () => {
+      try {
+        await fetchMatchesPage({ append: true });
+      } catch (err) {
+        toast(err.message || "Could not load more matches", true);
+      }
+    });
+    document.getElementById("matches-popover-save-link")?.addEventListener("click", () => {
+      saveAndLinkFromPopover();
     });
 
     function openIgnoredPopover() {

@@ -86,6 +86,9 @@ class MatchRowOut(BaseModel):
     date: str = ""
     amount: str = ""
     bank_text: str = ""
+    anti_alias_key: str = ""
+    excluded: bool = False
+    source_external_id: str | None = None
 
 
 class MatchesOut(BaseModel):
@@ -95,6 +98,10 @@ class MatchesOut(BaseModel):
     count: int
     txn_count: int = 0
     shown: int = 0
+    offset: int = 0
+    limit: int | None = None
+    has_more: bool = False
+    excluded_count: int = 0
     popover_max: int
     items: list[str] = Field(default_factory=list)
     rows: list[MatchRowOut] = Field(default_factory=list)
@@ -107,3 +114,19 @@ class IgnoreRequest(BaseModel):
 
 class IgnoredListOut(BaseModel):
     names: list[str] = Field(default_factory=list)
+
+
+class AntiAliasRequest(BaseModel):
+    key: str | None = None
+    bank_text: str | None = None
+    source_external_id: str | None = None
+
+
+class AntiAliasEntryOut(BaseModel):
+    key: str
+    bank_text: str | None = None
+    source_external_id: str | None = None
+
+
+class AntiAliasListOut(BaseModel):
+    items: list[AntiAliasEntryOut] = Field(default_factory=list)

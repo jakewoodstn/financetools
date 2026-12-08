@@ -1,12 +1,38 @@
 from decimal import Decimal
 
 from app.services.payee_normalize import (
+    anti_alias_fingerprint,
     fingerprint_tokens,
     looks_like_clean_payee_name,
     normalize_payee_text,
     payee_fingerprint,
     payee_prefix_key,
+    strip_checkcard_mmdd_prefix,
+    strip_nearby_search_prefixes,
 )
+
+
+def test_strip_nearby_search_prefixes():
+    raw = "CHECKCARD  1125 PUBLIX #160                                 YULEE        FL"
+    assert strip_nearby_search_prefixes(raw) == (
+        "PUBLIX #160                                 YULEE        FL"
+    )
+    assert strip_nearby_search_prefixes("CHKCARD 0608 AMAZON MKTPLACE") == "AMAZON MKTPLACE"
+    assert strip_nearby_search_prefixes("SQ *CALYPSO CAFE 08/02 PURCHASE NASHVILLE TN") == (
+        "CALYPSO CAFE 08/02 PURCHASE NASHVILLE TN"
+    )
+    assert strip_nearby_search_prefixes("ICP*SafeSplash SwimLabs 01/25 PURCHASE TN") == (
+        "SafeSplash SwimLabs 01/25 PURCHASE TN"
+    )
+    assert strip_nearby_search_prefixes("SQ*Coffee Cake Guys") == "Coffee Cake Guys"
+    assert strip_nearby_search_prefixes("ICP *SafeSplash") == "SafeSplash"
+    # Slash dates / no MMDD — leave CHECKCARD alone (only bare MMDD).
+    assert strip_nearby_search_prefixes("CHECKCARD 07/08 AMAZON") == "CHECKCARD 07/08 AMAZON"
+    assert strip_nearby_search_prefixes("CHECKCARD AMAZON") == "CHECKCARD AMAZON"
+    assert strip_nearby_search_prefixes("Publix") == "Publix"
+    assert strip_nearby_search_prefixes("CHECKCARD 9999 NOPE") == "CHECKCARD 9999 NOPE"
+    # Alias kept for older call sites / tests.
+    assert strip_checkcard_mmdd_prefix("SQ *DAFU SAUCES LLC") == "DAFU SAUCES LLC"
 
 
 def test_strips_checkcard_dates_and_ids():
@@ -52,6 +78,21 @@ def test_empty():
     assert payee_fingerprint(None) == ""
     assert payee_fingerprint("   ") == ""
     assert payee_prefix_key("") == ""
+    assert anti_alias_fingerprint(None) == ""
+    assert anti_alias_fingerprint("   ") == ""
+
+
+def test_anti_alias_keeps_location_distinct_from_merchant_fp():
+    """YULEE vacation Publix must not share an exclude key with Franklin Publix."""
+    yulee = "CHECKCARD  1125 PUBLIX #160                                 YULEE        FL XXXXX4663XXXXXXXXXX6647"
+    franklin = "CHECKCARD  0608 PUBLIX #176                                 FRANKLIN     TN XXXXX4663XXXXXXXXXX6720"
+    assert payee_fingerprint(yulee) == payee_fingerprint(franklin) == "PUBLIX"
+    assert anti_alias_fingerprint(yulee) != anti_alias_fingerprint(franklin)
+    assert "YULEE" in anti_alias_fingerprint(yulee)
+    assert "FRANKLIN" in anti_alias_fingerprint(franklin)
+    # Same location + store survives card-mask / date noise across re-import text.
+    yulee_b = "PUBLIX #160 04/25 PURCHASE YULEE FL"
+    assert anti_alias_fingerprint(yulee) == anti_alias_fingerprint(yulee_b)
 
 
 def test_looks_like_clean_payee_name():

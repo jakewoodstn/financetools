@@ -17,6 +17,9 @@ from app.schemas.payee import (
     PayeeSuggestionOut,
 )
 from app.schemas.rules import (
+    AntiAliasEntryOut,
+    AntiAliasListOut,
+    AntiAliasRequest,
     ApplyRuleResult,
     ApplySelectedRequest,
     CreateRuleRequest,
@@ -59,6 +62,7 @@ from app.services import classification_rules as rules_service
 from app.services import payees as payee_service
 from app.services import splits as split_service
 from app.services import transactions as txn_service
+from app.services.payee_normalize import strip_nearby_search_prefixes
 from app.services.splits import SplitBalanceError
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -163,10 +167,12 @@ def nearby_payees(
     """On-demand alphabetical neighbors around a suggested payee name.
 
     Usage stats are all-time (2019-01-01 → today), not the Payees board window.
+    Leading CHECKCARD MMDD / SQ* / ICP* is stripped from the anchor/needle.
     """
+    anchor = strip_nearby_search_prefixes(name)
     rows = payee_service.neighboring_payees(db, name, before=before, after=after)
     return NeighborPayeesOut(
-        anchor=name.strip(),
+        anchor=anchor,
         items=[
             NeighborPayeeOut(
                 id=r.id,
@@ -609,6 +615,91 @@ def apply_selected_rules(
     return ApplyRuleResult(updated=updated)
 
 
+def _anti_alias_list_out(entries: list[dict]) -> AntiAliasListOut:
+    return AntiAliasListOut(
+        items=[
+            AntiAliasEntryOut(
+                key=e["key"],
+                bank_text=e.get("bank_text"),
+                source_external_id=e.get("source_external_id"),
+            )
+            for e in entries
+        ]
+    )
+
+
+# Static /rules/... paths must be registered before /rules/{payee_id} so DELETE
+# "anti-aliases" / "ignored" are not captured as payee_id.
+@router.get("/rules/ignored", response_model=IgnoredListOut)
+def list_ignored_recommendations(db: Session = Depends(get_db)) -> IgnoredListOut:
+    return IgnoredListOut(names=rules_service.list_ignored_recommendation_names(db))
+
+
+@router.post("/rules/ignored", response_model=IgnoredListOut)
+def ignore_recommendation(
+    body: IgnoreRequest,
+    db: Session = Depends(get_db),
+) -> IgnoredListOut:
+    try:
+        names = rules_service.ignore_recommendation(db, body.payee_name, commit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IgnoredListOut(names=names)
+
+
+@router.delete("/rules/ignored", response_model=IgnoredListOut)
+def unignore_recommendation(
+    payee_name: str = Query(min_length=1),
+    db: Session = Depends(get_db),
+) -> IgnoredListOut:
+    try:
+        names = rules_service.unignore_recommendation(db, payee_name, commit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return IgnoredListOut(names=names)
+
+
+@router.get("/rules/anti-aliases", response_model=AntiAliasListOut)
+def list_anti_aliases(db: Session = Depends(get_db)) -> AntiAliasListOut:
+    return _anti_alias_list_out(rules_service.list_anti_alias_entries(db))
+
+
+@router.post("/rules/anti-aliases", response_model=AntiAliasListOut)
+def add_anti_alias(
+    body: AntiAliasRequest,
+    db: Session = Depends(get_db),
+) -> AntiAliasListOut:
+    try:
+        entries = rules_service.add_anti_alias(
+            db,
+            key=body.key,
+            bank_text=body.bank_text,
+            source_external_id=body.source_external_id,
+            commit=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _anti_alias_list_out(entries)
+
+
+@router.delete("/rules/anti-aliases", response_model=AntiAliasListOut)
+def remove_anti_alias(
+    db: Session = Depends(get_db),
+    key: str | None = Query(default=None),
+    bank_text: str | None = Query(default=None),
+) -> AntiAliasListOut:
+    try:
+        entries = rules_service.remove_anti_alias(
+            db,
+            key=key,
+            bank_text=bank_text,
+            commit=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _anti_alias_list_out(entries)
+
+
 @router.delete("/rules/{payee_id}", response_model=ApplyRuleResult)
 def delete_payee_rule(
     payee_id: int,
@@ -628,19 +719,33 @@ def _matches_out_from_lines(
     lines: list,
     txn_count: int,
     group_keys: list[str] | None = None,
+    offset: int = 0,
+    limit: int | None = None,
 ) -> MatchesOut:
     rows = [
-        MatchRowOut(date=line.date, amount=line.amount, bank_text=line.bank_text)
+        MatchRowOut(
+            date=line.date,
+            amount=line.amount,
+            bank_text=line.bank_text,
+            anti_alias_key=getattr(line, "anti_alias_key", "") or "",
+            excluded=bool(getattr(line, "excluded", False)),
+            source_external_id=getattr(line, "source_external_id", None),
+        )
         for line in lines
     ]
     items = [line.as_pipe_line() for line in lines]
+    shown_end = offset + len(rows)
     return MatchesOut(
         kind=kind,
         payee_id=payee_id,
         payee_name=payee_name,
         count=txn_count,
         txn_count=txn_count,
-        shown=len(rows),
+        shown=shown_end if offset else len(rows),
+        offset=offset,
+        limit=limit,
+        has_more=shown_end < txn_count,
+        excluded_count=sum(1 for r in rows if r.excluded),
         popover_max=rules_service.MATCHES_POPOVER_MAX,
         items=items,
         rows=rows,
@@ -657,6 +762,7 @@ def _resolve_matches(
     group_keys: list[str] | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    offset: int = 0,
     limit: int | None = None,
 ) -> MatchesOut:
     name = (payee_name or "").strip()
@@ -678,6 +784,7 @@ def _resolve_matches(
             payee_id,
             start_date=start_date,
             end_date=end_date,
+            offset=offset,
             limit=limit,
         )
         return _matches_out_from_lines(
@@ -686,6 +793,8 @@ def _resolve_matches(
             payee_name=name or f"Payee {payee_id}",
             lines=lines,
             txn_count=txn_count,
+            offset=offset,
+            limit=limit,
         )
 
     if kind == "needs":
@@ -695,6 +804,7 @@ def _resolve_matches(
             group_keys=group_keys,
             start_date=start_date,
             end_date=end_date,
+            offset=offset,
             limit=limit,
         )
         return _matches_out_from_lines(
@@ -704,6 +814,8 @@ def _resolve_matches(
             lines=lines,
             txn_count=txn_count,
             group_keys=list(group_keys or []),
+            offset=offset,
+            limit=limit,
         )
 
     # candidates → transaction lines for the row's group keys (or suggested name)
@@ -721,6 +833,7 @@ def _resolve_matches(
         group_keys=keys or None,
         start_date=start_date,
         end_date=end_date,
+        offset=offset,
         limit=limit,
     )
     return _matches_out_from_lines(
@@ -730,6 +843,8 @@ def _resolve_matches(
         lines=lines,
         txn_count=txn_count,
         group_keys=keys,
+        offset=offset,
+        limit=limit,
     )
 
 
@@ -742,9 +857,12 @@ def get_rule_matches(
     group_keys: str | None = Query(default=None),
     start: date | None = Query(default=None),
     end: date | None = Query(default=None),
+    offset: int = Query(default=0, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=500),
 ) -> MatchesOut:
     kind_norm = kind if kind in {"candidates", "mapped", "needs"} else "candidates"
     keys = [k for k in (group_keys or "").split("|") if k.strip()]
+    page_limit = limit if limit is not None else rules_service.MATCHES_POPOVER_MAX
     return _resolve_matches(
         db,
         kind=kind_norm,
@@ -753,7 +871,8 @@ def get_rule_matches(
         group_keys=keys or None,
         start_date=start,
         end_date=end,
-        limit=rules_service.MATCHES_POPOVER_MAX,
+        offset=offset,
+        limit=page_limit,
     )
 
 
@@ -794,30 +913,3 @@ def download_rule_matches_csv(
     )
 
 
-@router.get("/rules/ignored", response_model=IgnoredListOut)
-def list_ignored_recommendations(db: Session = Depends(get_db)) -> IgnoredListOut:
-    return IgnoredListOut(names=rules_service.list_ignored_recommendation_names(db))
-
-
-@router.post("/rules/ignored", response_model=IgnoredListOut)
-def ignore_recommendation(
-    body: IgnoreRequest,
-    db: Session = Depends(get_db),
-) -> IgnoredListOut:
-    try:
-        names = rules_service.ignore_recommendation(db, body.payee_name, commit=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return IgnoredListOut(names=names)
-
-
-@router.delete("/rules/ignored", response_model=IgnoredListOut)
-def unignore_recommendation(
-    payee_name: str = Query(min_length=1),
-    db: Session = Depends(get_db),
-) -> IgnoredListOut:
-    try:
-        names = rules_service.unignore_recommendation(db, payee_name, commit=True)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return IgnoredListOut(names=names)

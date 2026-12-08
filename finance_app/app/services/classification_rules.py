@@ -19,7 +19,7 @@ from app.models import (
 )
 from app.schemas.transaction import TagOut
 from app.services.calendar_dates import local_today
-from app.services.payee_normalize import payee_fingerprint
+from app.services.payee_normalize import anti_alias_fingerprint, payee_fingerprint
 from app.services.payees import bank_text_for_transaction
 from app.services import transactions as txn_service
 
@@ -451,6 +451,7 @@ def list_frequent_tags(
 RULES_PAGE_SIZE = txn_service.PAGE_SIZE
 MATCHES_POPOVER_MAX = 50
 IGNORED_PAYEE_RECS_KEY = "rules_ignored_payee_recommendations"
+ANTI_ALIAS_KEYS = "rules_payee_anti_aliases"
 SAMPLE_PREVIEW_LIMIT = 5
 
 
@@ -459,6 +460,9 @@ class MatchLine:
     date: str = ""
     amount: str = ""
     bank_text: str = ""
+    anti_alias_key: str = ""
+    excluded: bool = False
+    source_external_id: str | None = None
 
     def as_pipe_line(self) -> str:
         parts = [p for p in (self.date, self.amount, self.bank_text) if p]
@@ -592,6 +596,134 @@ def unignore_recommendation(db: Session, payee_name: str, *, commit: bool = True
     return current
 
 
+def list_anti_alias_entries(db: Session) -> list[dict[str, str]]:
+    """Persisted payee anti-aliases keyed by anti_alias_fingerprint(bank text)."""
+    import json
+
+    from app.services.app_settings import get_setting
+
+    raw = get_setting(db, ANTI_ALIAS_KEYS)
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in data:
+        key = ""
+        bank_text = ""
+        source_external_id = ""
+        if isinstance(item, str):
+            key = item.strip()
+        elif isinstance(item, dict):
+            key = str(item.get("key") or "").strip()
+            bank_text = str(item.get("bank_text") or "").strip()
+            source_external_id = str(item.get("source_external_id") or "").strip()
+            if not key and bank_text:
+                key = anti_alias_fingerprint(bank_text)
+        if not key:
+            continue
+        norm = key.lower()
+        if norm in seen:
+            continue
+        seen.add(norm)
+        entry = {"key": key}
+        if bank_text:
+            entry["bank_text"] = bank_text
+        if source_external_id:
+            entry["source_external_id"] = source_external_id
+        out.append(entry)
+    out.sort(key=lambda e: e["key"].lower())
+    return out
+
+
+def list_anti_alias_keys(db: Session) -> set[str]:
+    return {e["key"].lower() for e in list_anti_alias_entries(db)}
+
+
+def add_anti_alias(
+    db: Session,
+    *,
+    key: str | None = None,
+    bank_text: str | None = None,
+    source_external_id: str | None = None,
+    commit: bool = True,
+) -> list[dict[str, str]]:
+    import json
+
+    from app.services.app_settings import set_setting
+
+    text = (bank_text or "").strip()
+    resolved = (key or "").strip() or anti_alias_fingerprint(text)
+    if not resolved:
+        raise ValueError("key or bank_text is required")
+    current = list_anti_alias_entries(db)
+    by_key = {e["key"].lower(): e for e in current}
+    existing = by_key.get(resolved.lower())
+    if existing is None:
+        # Persist key (+ bank identity when present). Skip full bank_text so
+        # app_settings JSON stays compact as exclusions accumulate.
+        entry: dict[str, str] = {"key": resolved}
+        sid = (source_external_id or "").strip()
+        if sid:
+            entry["source_external_id"] = sid
+        current.append(entry)
+        current.sort(key=lambda e: e["key"].lower())
+    else:
+        sid = (source_external_id or "").strip()
+        if sid and not existing.get("source_external_id"):
+            existing["source_external_id"] = sid
+        current = sorted(by_key.values(), key=lambda e: e["key"].lower())
+    set_setting(db, ANTI_ALIAS_KEYS, json.dumps(current), commit=commit)
+    return current
+
+
+def remove_anti_alias(
+    db: Session,
+    *,
+    key: str | None = None,
+    bank_text: str | None = None,
+    commit: bool = True,
+) -> list[dict[str, str]]:
+    import json
+
+    from app.services.app_settings import set_setting
+
+    text = (bank_text or "").strip()
+    resolved = (key or "").strip() or anti_alias_fingerprint(text)
+    if not resolved:
+        raise ValueError("key or bank_text is required")
+    needle = resolved.lower()
+    current = [e for e in list_anti_alias_entries(db) if e["key"].lower() != needle]
+    set_setting(db, ANTI_ALIAS_KEYS, json.dumps(current), commit=commit)
+    return current
+
+
+def is_anti_aliased(
+    db: Session,
+    *,
+    bank_text: str | None = None,
+    key: str | None = None,
+    source_external_id: str | None = None,
+    excluded_keys: set[str] | None = None,
+) -> bool:
+    """True when this bank text / identity is excluded from payee link/apply."""
+    keys = excluded_keys if excluded_keys is not None else list_anti_alias_keys(db)
+    resolved = (key or "").strip() or anti_alias_fingerprint(bank_text or "")
+    if resolved and resolved.lower() in keys:
+        return True
+    sid = (source_external_id or "").strip()
+    if sid:
+        for entry in list_anti_alias_entries(db):
+            if entry.get("source_external_id") == sid:
+                return True
+    return False
+
+
 def list_mapped_bank_texts(db: Session, payee_id: int) -> list[str]:
     """All distinct incoming bank descriptions the payee mapping already covers."""
     from app.services.payee_normalize import looks_like_clean_payee_name
@@ -669,7 +801,11 @@ def collect_unlinked_groups(
     return groups
 
 
-def _match_line_from_txn(txn: BankTransaction) -> MatchLine:
+def _match_line_from_txn(
+    txn: BankTransaction,
+    *,
+    excluded_keys: set[str] | None = None,
+) -> MatchLine:
     day = txn.accounting_date or txn.transaction_date
     day_s = day.isoformat() if day else ""
     amount = txn.amount
@@ -677,7 +813,25 @@ def _match_line_from_txn(txn: BankTransaction) -> MatchLine:
     text = (bank_text_for_transaction(txn) or txn.description or "").strip()
     if not text:
         text = f"txn {txn.external_id}"
-    return MatchLine(date=day_s, amount=amount_s, bank_text=text)
+    aa_key = anti_alias_fingerprint(text)
+    sid = getattr(txn, "source_external_id", None)
+    sid_s = str(sid).strip() if sid else None
+    excluded = False
+    if excluded_keys is not None:
+        if aa_key and aa_key.lower() in excluded_keys:
+            excluded = True
+        elif sid_s:
+            # Keys set is fingerprint-only; source_external_id checked by caller
+            # via is_anti_aliased when needed. Keep fingerprint path here.
+            pass
+    return MatchLine(
+        date=day_s,
+        amount=amount_s,
+        bank_text=text,
+        anti_alias_key=aa_key,
+        excluded=excluded,
+        source_external_id=sid_s,
+    )
 
 
 def _sort_txns_newest_first(txns: list[BankTransaction]) -> list[BankTransaction]:
@@ -693,6 +847,19 @@ def _sort_txns_newest_first(txns: list[BankTransaction]) -> list[BankTransaction
     )
 
 
+def _page_txns(
+    txns: list[BankTransaction],
+    *,
+    offset: int = 0,
+    limit: int | None = None,
+) -> list[BankTransaction]:
+    start = max(0, int(offset or 0))
+    if limit is None:
+        return txns[start:]
+    end = start + max(0, int(limit))
+    return txns[start:end]
+
+
 def list_needs_txn_match_lines(
     db: Session,
     *,
@@ -700,6 +867,7 @@ def list_needs_txn_match_lines(
     group_keys: list[str] | None = None,
     start_date=None,
     end_date=None,
+    offset: int = 0,
     limit: int | None = None,
 ) -> tuple[list[MatchLine], int]:
     """Transaction rows (date/amount/text) for Needs / candidate groups."""
@@ -725,11 +893,31 @@ def list_needs_txn_match_lines(
     if not by_id:
         return [], 0
 
+    excluded_keys = list_anti_alias_keys(db)
+    # Also treat source_external_id matches as excluded for display.
+    sid_excluded = {
+        e.get("source_external_id")
+        for e in list_anti_alias_entries(db)
+        if e.get("source_external_id")
+    }
     txns = _sort_txns_newest_first(list(by_id.values()))
     total = len(txns)
-    if limit is not None:
-        txns = txns[: max(0, int(limit))]
-    return [_match_line_from_txn(txn) for txn in txns], total
+    page = _page_txns(txns, offset=offset, limit=limit)
+    lines: list[MatchLine] = []
+    for txn in page:
+        line = _match_line_from_txn(txn, excluded_keys=excluded_keys)
+        sid = (line.source_external_id or "").strip()
+        if sid and sid in sid_excluded:
+            line = MatchLine(
+                date=line.date,
+                amount=line.amount,
+                bank_text=line.bank_text,
+                anti_alias_key=line.anti_alias_key,
+                excluded=True,
+                source_external_id=line.source_external_id,
+            )
+        lines.append(line)
+    return lines, total
 
 
 def list_needs_txn_lines(
@@ -739,6 +927,7 @@ def list_needs_txn_lines(
     group_keys: list[str] | None = None,
     start_date=None,
     end_date=None,
+    offset: int = 0,
     limit: int | None = None,
 ) -> tuple[list[str], int]:
     """Readable Needs transaction lines for a payee and/or description group(s)."""
@@ -748,6 +937,7 @@ def list_needs_txn_lines(
         group_keys=group_keys,
         start_date=start_date,
         end_date=end_date,
+        offset=offset,
         limit=limit,
     )
     return [row.as_pipe_line() for row in rows], total
@@ -759,6 +949,7 @@ def list_mapped_txn_match_lines(
     *,
     start_date=None,
     end_date=None,
+    offset: int = 0,
     limit: int | None = None,
 ) -> tuple[list[MatchLine], int]:
     """Transactions already linked to this payee (date/amount/text)."""
@@ -772,9 +963,8 @@ def list_mapped_txn_match_lines(
     )
     txns = _sort_txns_newest_first(txns)
     total = len(txns)
-    if limit is not None:
-        txns = txns[: max(0, int(limit))]
-    return [_match_line_from_txn(txn) for txn in txns], total
+    page = _page_txns(txns, offset=offset, limit=limit)
+    return [_match_line_from_txn(txn) for txn in page], total
 
 
 def list_texts_for_group_keys(
@@ -1147,6 +1337,12 @@ def link_candidate_groups(
     keys = {k for k in group_keys if k}
     from app.services.payee_brands import match_brand
 
+    excluded_keys = list_anti_alias_keys(db)
+    sid_excluded = {
+        e.get("source_external_id")
+        for e in list_anti_alias_entries(db)
+        if e.get("source_external_id")
+    }
     unlinked = db.scalars(
         select(BankTransaction).where(
             BankTransaction.category_status == txn_service.STATUS_NEEDS_CATEGORIZATION,
@@ -1159,6 +1355,10 @@ def link_candidate_groups(
     for txn in unlinked:
         label = (bank_text_for_transaction(txn) or txn.description or "").strip()
         if not label:
+            continue
+        aa_key = anti_alias_fingerprint(label)
+        sid = str(getattr(txn, "source_external_id", "") or "").strip()
+        if (aa_key and aa_key.lower() in excluded_keys) or (sid and sid in sid_excluded):
             continue
         # Match explicit candidate fingerprints, or same brand in-window (covers
         # CHECKCARD mask fragmentation that makes each txn its own key).
@@ -1346,9 +1546,13 @@ def create_payee_and_rule(
             BankTransaction.payee_id.is_(None),
         )
     ).all()
+    excluded_keys = list_anti_alias_keys(db)
     for txn in unlinked:
         label = (txn.description or bank_text_for_transaction(txn) or "").strip()
         if not label:
+            continue
+        aa_key = anti_alias_fingerprint(label)
+        if aa_key and aa_key.lower() in excluded_keys:
             continue
         matches = False
         if group_key and _desc_group_key(label) == group_key:

@@ -13,6 +13,7 @@ from app.services.payee_normalize import (
     looks_like_clean_payee_name,
     payee_fingerprint,
     payee_prefix_key,
+    strip_nearby_search_prefixes,
 )
 
 SOURCE_USER = "user"
@@ -233,8 +234,11 @@ def neighboring_payees(
     older DBs, so "has a payee_aliases row" alone can surface dumps. Neighbors
     require an alias row AND looks_like_clean_payee_name.
     Usage is all-time (2019-01-01 → today), not the Payees board date filter.
+
+    Leading ``CHECKCARD MMDD``, ``SQ*``, and ``ICP*`` are stripped from the
+    search needle so raw no-suggestion bank text anchors near the merchant.
     """
-    needle = (name or "").strip()
+    needle = strip_nearby_search_prefixes(name)
     if not needle:
         return []
     before_n = max(0, int(before))

@@ -2,8 +2,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
+from app.database import SessionLocal
 from app.main import app
+from app.models import Account
 from app.services.import_control import ImportRunResult
 from app.services.ingest_staging import StageResult
 from app.services.promote_staging import PromoteResult
@@ -11,23 +14,55 @@ from app.services.promote_staging import PromoteResult
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+def _ensure_account() -> tuple[int, bool]:
+    """Return (account_id, created). CI starts with an empty DB."""
+    db = SessionLocal()
+    try:
+        account = db.scalars(select(Account).where(Account.id > 0).order_by(Account.id)).first()
+        if account is not None:
+            return account.id, False
+        account = Account(account_name="CI Test Account", import_transactions=1)
+        db.add(account)
+        db.commit()
+        db.refresh(account)
+        return account.id, True
+    finally:
+        db.close()
+
+
+def _delete_account(account_id: int) -> None:
+    db = SessionLocal()
+    try:
+        account = db.get(Account, account_id)
+        if account is not None:
+            db.delete(account)
+            db.commit()
+    finally:
+        db.close()
+
+
 def test_import_page_loads():
-    client = TestClient(app)
-    response = client.get("/import")
-    assert response.status_code == 200
-    assert "Import Control" in response.text
-    assert "Merge" in response.text
-    assert "Replace" in response.text
-    assert "Latest import" in response.text
-    assert "Bank CSV" in response.text
-    assert "account-sidebar" in response.text
-    assert "account-workspace" in response.text
-    assert "import-actions-split" in response.text
-    assert "Add transaction" in response.text
-    assert "Last import" in response.text
-    assert "Latest txn date" in response.text
-    assert "nav-bal-date-" in response.text
-    assert "Balances" in response.text
+    account_id, created = _ensure_account()
+    try:
+        client = TestClient(app)
+        response = client.get("/import")
+        assert response.status_code == 200
+        assert "Import Control" in response.text
+        assert "Merge" in response.text
+        assert "Replace" in response.text
+        assert "Latest import" in response.text
+        assert "Bank CSV" in response.text
+        assert "account-sidebar" in response.text
+        assert "account-workspace" in response.text
+        assert "import-actions-split" in response.text
+        assert "Add transaction" in response.text
+        assert "Last import" in response.text
+        assert "Latest txn date" in response.text
+        assert "nav-bal-date-" in response.text
+        assert "Balances" in response.text
+    finally:
+        if created:
+            _delete_account(account_id)
 
 
 def test_balances_page_loads():
@@ -59,37 +94,60 @@ def test_balances_api_total_only_returns_single_total_dataset():
 
 
 def test_create_manual_balance_observation_rejects_bad_amount():
-    client = TestClient(app)
-    response = client.post(
-        "/api/balances/observations",
-        data={"account_id": 1, "as_of_date": "2026-07-18", "amount": "not-a-number"},
-    )
-    assert response.status_code == 400
-    assert "Invalid amount" in response.json()["detail"]
+    account_id, created = _ensure_account()
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/api/balances/observations",
+            data={
+                "account_id": account_id,
+                "as_of_date": "2026-07-18",
+                "amount": "not-a-number",
+            },
+        )
+        assert response.status_code == 400
+        assert "Invalid amount" in response.json()["detail"]
+    finally:
+        if created:
+            _delete_account(account_id)
 
 
 def test_create_manual_balance_observation_rejects_datetime_string():
-    client = TestClient(app)
-    response = client.post(
-        "/api/balances/observations",
-        data={
-            "account_id": 1,
-            "as_of_date": "2025-01-23T00:00:00Z",
-            "amount": "100.00",
-        },
-    )
-    assert response.status_code == 400
-    assert "calendar date" in response.json()["detail"].lower()
+    account_id, created = _ensure_account()
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/api/balances/observations",
+            data={
+                "account_id": account_id,
+                "as_of_date": "2025-01-23T00:00:00Z",
+                "amount": "100.00",
+            },
+        )
+        assert response.status_code == 400
+        assert "calendar date" in response.json()["detail"].lower()
+    finally:
+        if created:
+            _delete_account(account_id)
 
 
 def test_create_manual_balance_observation_rejects_future_date():
-    client = TestClient(app)
-    response = client.post(
-        "/api/balances/observations",
-        data={"account_id": 1, "as_of_date": "2099-01-01", "amount": "100.00"},
-    )
-    assert response.status_code == 400
-    assert "future" in response.json()["detail"].lower()
+    account_id, created = _ensure_account()
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/api/balances/observations",
+            data={
+                "account_id": account_id,
+                "as_of_date": "2099-01-01",
+                "amount": "100.00",
+            },
+        )
+        assert response.status_code == 400
+        assert "future" in response.json()["detail"].lower()
+    finally:
+        if created:
+            _delete_account(account_id)
 
 
 def test_import_compare_redirects_to_import():

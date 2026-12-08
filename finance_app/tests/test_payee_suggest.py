@@ -49,7 +49,7 @@ def test_suggest_falls_back_to_brand_list():
 
 def test_neighboring_payees_only_aliased_and_ordered():
     from datetime import date
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import MagicMock
 
     from app.services import payees as payee_service
 
@@ -103,3 +103,26 @@ def test_neighboring_payees_only_aliased_and_ordered():
     assert rows[2].use_count == 34
     assert rows[0].position == "before"
     assert rows[3].position == "after"
+
+
+def test_neighboring_payees_strips_nearby_prefixes_before_search():
+    from unittest.mock import MagicMock, patch
+
+    from app.services import payees as payee_service
+
+    db = MagicMock()
+    db.execute.return_value.all.return_value = []
+    db.execute.return_value.first.return_value = None
+    cases = [
+        ("CHECKCARD 1125 PUBLIX #160 YULEE FL", "PUBLIX #160 YULEE FL"),
+        ("SQ *CALYPSO CAFE", "CALYPSO CAFE"),
+        ("ICP*SafeSplash SwimLabs", "SafeSplash SwimLabs"),
+    ]
+    for raw, needle in cases:
+        with patch.object(
+            payee_service,
+            "strip_nearby_search_prefixes",
+            return_value=needle,
+        ) as strip_fn:
+            payee_service.neighboring_payees(db, raw, before=1, after=1)
+            strip_fn.assert_called_once_with(raw)
